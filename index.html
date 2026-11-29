@@ -1030,7 +1030,7 @@ var AL = (function () {
 <script>
 (function () {
   'use strict';
-  var VER = '28/11/2026-p';
+  var VER = '29/11/2026-a';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -1188,8 +1188,14 @@ var AL = (function () {
       return new Promise(function (ok) { setTimeout(function () { var o; try { o = window.handle_(JSON.parse(JSON.stringify(body))); } catch (err) { o = { ok: false, error: String((err && err.message) || err) }; } ok(JSON.parse(JSON.stringify(o))); }, p.action === 'bill' ? 1600 : 250); }); // như doPost: lỗi máy chủ → { ok:false, error }
     }
     if (!cfg.url) return Promise.reject(new Error('Chưa có địa chỉ máy chủ'));
-    return fetch(cfg.url, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(body), redirect: 'follow' })
-      .then(function (r) { if (!r.ok) throw new Error('Máy chủ báo lỗi ' + r.status); return r.json(); })
+    var txt = JSON.stringify(body), wr = !RD.test(p.action), ac = window.AbortController ? new AbortController() : null;
+    // ghi nhỏ: keepalive → iPad / iPhone vẫn gửi xong dù vừa bấm Lưu đã thoát app
+    var opt = { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: txt, redirect: 'follow', keepalive: wr && txt.length < 60000 };
+    if (ac) opt.signal = ac.signal;
+    // quá lâu không trả lời (mạng chập chờn, máy chủ treo) → báo lỗi để gửi lại, không treo mãi
+    var tm = ac && p.action !== 'bill' ? setTimeout(function () { ac.abort(); }, wr ? 30000 : 20000) : 0;
+    return fetch(cfg.url, opt)
+      .then(function (r) { clearTimeout(tm); if (!r.ok) throw new Error('Máy chủ báo lỗi ' + r.status); return r.json(); }, function (e) { clearTimeout(tm); throw e && e.name === 'AbortError' ? new Error('Máy chủ trả lời quá lâu (mạng yếu)') : e; })
       .then(function (j) { if (j && j.auth === false && p.action !== 'login') logout('Mật khẩu đã đổi. Đăng nhập lại.'); return j; });
   }
   function netErr(e) { return /fetch|network|load/i.test(e && e.message) ? 'Mất kết nối mạng' : (e && e.message) || 'Lỗi không rõ'; }
@@ -1206,6 +1212,7 @@ var AL = (function () {
       if (!j || !j.ok) { if (!quiet) toast((j && j.error) || 'Không đọc được sổ'); return; }
       if (j.pgen && j.pgen !== S.pgen) loadPhotos(); // ảnh chỉ tải lại khi có ảnh mới / sửa / xoá
       if (j.ver && j.ver !== S.srvVer) { S.srvVer = j.ver; saveCfg(); if (j.same) render(); } // máy chủ vừa lên bản mới → bỏ cảnh báo ngay
+      setTimeout(flushOut, 200); // còn khoản chưa gửi được → gửi ngay (trước đây chỉ gửi khi sổ có thay đổi từ máy khác)
       if (j.same) return; // dữ liệu không đổi → không tải, không vẽ lại
       if (MUT !== m0 || WIP && Date.now() - WT < 15000) { setTimeout(function () { load(true, true); }, 1200); return; } // vừa ghi trong lúc tải: sổ này đã cũ
       cfg.gen = j.gen || '';
@@ -1215,7 +1222,7 @@ var AL = (function () {
       // khoản chuyển giữa tiền mặt và ngân hàng (rút / nộp) để riêng: không tính là thu hay chi
       S.rows = all.filter(function (r) { return !isMv(r); }); S.moves = all.filter(isMv); S.bal = j.bal || null;
       S.cats = j.cats; S.hasKey = j.hasKey; S.srvVer = j.ver || ''; if (j.budget) S.budget = j.budget; if (j.events) S.events = j.events; S.calOn = !!j.calOn; if (j.projects) S.projects = j.projects; if (j.users) S.users = j.users; if (j.me) S.me = j.me;
-      saveCfg(); render(); reOpen(); autoOrph(); setTimeout(flushOut, 300);
+      saveCfg(); render(); reOpen(); autoOrph();
     }).catch(function (e) { loading = false; $('btnSync').style.opacity = ''; if (tok !== cfg.token || loadAgain) { loadAgain = false; return load(quiet, true); } if (!quiet) toast(netErr(e)); });
   }
   $('btnSync').onclick = function () { load(false, true).then(function () { toast('Đã cập nhật sổ'); }); };
@@ -2578,13 +2585,14 @@ var AL = (function () {
     return sendOut(rows).then(function (ok) { return ok !== false; });
   }
   function sendOut(rows) {
+    rows.forEach(function (r) { r._snd = 1; });
     return callScript({ action: 'add', rows: rows.map(clean) }).then(function (j) {
       if (!j || !j.ok) throw new Error((j && j.error) || 'Không lưu được');
-      rows.forEach(function (r) { delete r._tmp; delete r._err; });
-      outSave(); render(); return true;
+      rows.forEach(function (r) { delete r._tmp; delete r._err; delete r._snd; });
+      outSave(); render(); OUT_TRY = 0; return true;
     }).catch(function (e) {
       var hard = /hợp lệ|mật khẩu|quyền/i.test(String(e && e.message));
-      rows.forEach(function (r) { r._err = 1; }); outSave(); render();
+      rows.forEach(function (r) { r._err = 1; delete r._snd; }); outSave(); render(); outRetry();
       toast(hard ? 'Chưa lưu được: ' + netErr(e) : 'Chưa gửi được lên máy chủ – khoản vẫn nằm trên máy, app sẽ tự gửi lại', null, null, 6000);
       return null;
     });
@@ -2592,10 +2600,14 @@ var AL = (function () {
   // gửi lại các khoản còn chờ (mở app, có mạng trở lại, mỗi lần tải sổ)
   function flushOut() {
     if (OUT_BUSY || !cfg.token) return;
-    var wait = S.rows.concat(S.moves).filter(function (r) { return r._tmp; }); if (!wait.length) return;
+    var wait = S.rows.concat(S.moves).filter(function (r) { return r._tmp && !r._snd; }); if (!wait.length) return;
     OUT_BUSY = true; sendOut(wait).then(function (ok) { OUT_BUSY = false; if (ok) toast('Đã gửi ' + wait.length + ' khoản còn chờ lên máy chủ'); });
   }
-  window.addEventListener('online', function () { setTimeout(flushOut, 800); });
+  // gửi lại tự động: 5 s, 10 s, 20 s… tối đa 1 phút, cho tới khi gửi được
+  var OUT_TRY = 0, OUT_T = 0;
+  function outRetry() { if (OUT_T) return; var w = Math.min(60000, 5000 * Math.pow(2, OUT_TRY++)); OUT_T = setTimeout(function () { OUT_T = 0; if (navigator.onLine !== false) flushOut(); if (S.rows.concat(S.moves).some(function (r) { return r._tmp; })) outRetry(); }, w); }
+  window.addEventListener('online', function () { OUT_TRY = 0; setTimeout(flushOut, 500); });
+  setTimeout(flushOut, 1200); // mở app: gửi ngay các khoản còn nằm trên máy
   function updRow(r, nv) {
     var old = clean(r); Object.assign(r, nv); render(); toast('Đã lưu thay đổi'); // hiện ngay, máy chủ ghi chạy nền
     return callScript({ action: 'update', row: clean(r) }).then(function (j) {
@@ -3494,7 +3506,7 @@ var AL = (function () {
   }
   setTimeout(chkVer, 1500);
   window.addEventListener('pagehide', function () { if (cfgT) saveCfgNow(); });
-  document.addEventListener('visibilitychange', function () { if (document.hidden) { if (cfgT) saveCfgNow(); if (!S.hide) { S.hide = true; render(); } return; } chkVer(); if (cfg.token) load(true); });
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) setTimeout(flushOut, 300); if (document.hidden) { if (cfgT) saveCfgNow(); flushOut(); if (!S.hide) { S.hide = true; render(); } return; } chkVer(); if (cfg.token) load(true); });
   // máy khác (vợ / chồng, máy tính) vừa ghi → máy này thấy sau tối đa ~15 giây khi đang mở app;
   // hỏi máy chủ rất nhẹ (chỉ so mã thay đổi), chỉ tải sổ khi thật sự có thay đổi
   var lastPoll = 0;
