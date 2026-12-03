@@ -270,6 +270,8 @@ h2.sec button{border:0;background:none;color:var(--pri);font-weight:600;font-siz
 @media(max-width:380px){#edType button{white-space:nowrap;font-size:14px;padding-left:4px;padding-right:4px}.edTop .seg{max-width:none}}
 .hidN #nlL .li .a,.hidN #rcL .li .a{color:transparent!important;position:relative}.hidN #nlL .li .a::before,.hidN #rcL .li .a::before{content:'•••••';position:absolute;right:0;top:0;color:var(--mut)}.hidN #nlL .li .a small,.hidN #rcL .li .a small{color:var(--mut)}
 .mkT{cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.pkw{display:flex;gap:8px}.pkw .in2{flex:1}.pkb{flex:none;width:48px;border:0;border-radius:14px;background:var(--soft);color:var(--ink);display:grid;place-items:center;cursor:pointer}.pkb[aria-expanded=true] svg{transform:rotate(180deg)}
+.pkl{display:flex;flex-direction:column;margin-top:6px;background:var(--soft);border-radius:14px;overflow:hidden}.pkl button{border:0;background:none;text-align:left;padding:12px 14px;font:inherit;color:var(--ink);border-bottom:1px solid var(--line);display:flex;justify-content:space-between;gap:10px;cursor:pointer}.pkl button:last-child{border-bottom:0}.pkl small{color:var(--mut)}
 .rcl{margin:4px -16px 8px;max-height:58vh;overflow:auto}.rcl .li{padding:10px 16px}.rcl .li .c{flex-wrap:wrap;row-gap:3px}.rcl .li .c>span:first-child{flex:1 1 100%}#rcH b.thu{color:var(--thu)}
 .lg button{display:block;width:100%;border:0;background:none;padding:8px 0;text-align:left}
 .lg .r1{display:flex;gap:10px;align-items:center}
@@ -868,7 +870,7 @@ body:has(.mask:not(.hide)) .toast{bottom:auto;top:calc(14px + env(safe-area-inse
   <h2><span id="nfT">Ghi vay nợ</span><button data-close aria-label="Đóng"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h2>
   <div class="seg seg4" id="nfV"><button data-v="vay">Vay</button><button data-v="tra">Trả nợ</button><button data-v="cho">Cho vay</button><button data-v="thu">Thu nợ</button></div>
   <div class="seg" id="nfK" style="margin-top:8px"></div>
-  <div id="nfPw"><label class="fl" for="nfP" id="nfPl">Người cho vay</label><input class="in2" id="nfP" list="nfPL" autocomplete="off" maxlength="60"><datalist id="nfPL"></datalist></div>
+  <div id="nfPw"><label class="fl" for="nfP" id="nfPl">Người cho vay</label><div class="pkw"><input class="in2" id="nfP" autocomplete="off" maxlength="60" placeholder="Gõ tên hoặc bấm ▾ để chọn"><button type="button" class="pkb" id="nfPb" aria-label="Chọn người đã có" aria-expanded="false"><svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button></div><div class="pkl hide" id="nfPL"></div></div>
   <label class="fl" for="nfA">Số tiền gốc</label><input class="in2" id="nfA" inputmode="numeric" autocomplete="off">
   <button class="sb hide" id="nfAll" style="margin-top:8px"></button>
   <div id="nfLw"><label class="fl" for="nfL" id="nfLl">Tiền lãi</label><input class="in2" id="nfL" inputmode="numeric" autocomplete="off"></div>
@@ -1036,7 +1038,7 @@ var AL = (function () {
 <script>
 (function () {
   'use strict';
-  var VER = '03/12/2026-g';
+  var VER = '03/12/2026-h';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -2436,7 +2438,8 @@ var AL = (function () {
     $('nfJ').innerHTML = '<option value="">Không thuộc dự án</option>' + J.map(function (n) { return '<option>' + esc(n) + '</option>'; }).join('');
     $('nfJ').value = r ? r.j || '' : pre.j || '';
     $('nfDel').classList.toggle('hide', !r); $('nfMsg').textContent = '';
-    paintNo(); show('nfM'); if (!r) setTimeout(function () { (NO.kind !== 'vc' && !$('nfP').value ? $('nfP') : $('nfA')).focus(); }, 80);
+    $('nfPL').classList.add('hide'); $('nfPb').setAttribute('aria-expanded', 'false');
+    paintNo(); show('nfM');
   }
   function noRest(kind, p, v, skipR) { // số còn nợ (v tra) / còn cho vay (v thu) với người này, không tính khoản đang sửa
     var k = kind === 'vc' ? 'vc:' : kind + ':' + norm(p), skip = skipR ? [skipR] : [];
@@ -2451,7 +2454,9 @@ var AL = (function () {
     $('nfK').style.gridTemplateColumns = 'repeat(' + $('nfK').children.length + ',1fr)';
     $('nfPw').classList.toggle('hide', vc);
     $('nfPl').textContent = NO.v === 'vay' || NO.v === 'tra' ? (NO.kind === 'nh' ? 'Ngân hàng cho vay' : 'Người cho vay') : 'Người vay';
-    $('nfPL').innerHTML = noBook(S.me).filter(function (o) { return o.kind === NO.kind; }).map(function (o) { return '<option value="' + esc(o.name) + '">'; }).join('');
+    var pk = noBook(S.me).filter(function (o) { return o.kind === NO.kind; });
+    $('nfPb').classList.toggle('hide', !pk.length);
+    $('nfPL').innerHTML = pk.map(function (o) { return '<button type="button" data-pn="' + esc(o.name) + '">' + esc(o.name) + (o.owe > 0 ? '<small>còn nợ ' + mk(fmt(o.owe)) + '</small>' : o.due > 0 ? '<small>còn cho vay ' + mk(fmt(o.due)) + '</small>' : '') + '</button>'; }).join('');
     var back = NO.v === 'tra' || NO.v === 'thu';
     var rest = back ? noRest(NO.kind, $('nfP').value, NO.v, NO.r) : 0;
     $('nfAll').classList.toggle('hide', !back || rest <= 0); $('nfAll').textContent = (NO.v === 'tra' ? 'Trả hết ' : 'Thu hết ') + fmt(rest);
@@ -2472,6 +2477,9 @@ var AL = (function () {
   $('nfW').onclick = function (e) { var b = e.target.closest('[data-w]'); if (!b) return; NO.w = b.dataset.w; paintNo(); };
   $('nfW2').onclick = function (e) { var b = e.target.closest('[data-w]'); if (!b) return; NO.w2 = b.dataset.w; paintNo(); };
   $('nfP').oninput = function () { paintNo(); };
+  // danh sách người đã có: chỉ hiện khi bấm nút ▾
+  $('nfPb').onclick = function () { var o = $('nfPL').classList.toggle('hide'); this.setAttribute('aria-expanded', String(!o)); };
+  $('nfPL').onclick = function (e) { var b = e.target.closest('[data-pn]'); if (!b) return; $('nfP').value = b.dataset.pn; $('nfPL').classList.add('hide'); $('nfPb').setAttribute('aria-expanded', 'false'); paintNo(); };
   $('nfAll').onclick = function () { $('nfA').value = fmt(noRest(NO.kind, $('nfP').value, NO.v, NO.r)); paintNo(); };
   ['nfA', 'nfL'].forEach(function (id) { $(id).oninput = function () { var n = money(this.value); this.value = n ? fmt(n) : ''; paintNo(); }; });
   // kiểm tra: sau khi ghi / sửa / xoá, không người nào bị âm (trả nhiều hơn số đã vay, thu nhiều hơn số đã cho vay)
