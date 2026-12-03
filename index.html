@@ -268,6 +268,7 @@ h2.sec button{border:0;background:none;color:var(--pri);font-weight:600;font-siz
 .rw.pjr.need{box-shadow:inset 0 0 0 2px var(--inv)}.rw.pjr.need select#edJ{color:var(--inv);font-weight:700}
 .pjk{cursor:pointer}.pjg .pjk:active,.pjv.pjk:active{opacity:.7}
 @media(max-width:380px){#edType button{white-space:nowrap;font-size:14px;padding-left:4px;padding-right:4px}.edTop .seg{max-width:none}}
+.hidN #nlL .li .a,.hidN #rcL .li .a{color:transparent!important;position:relative}.hidN #nlL .li .a::before,.hidN #rcL .li .a::before{content:'•••••';position:absolute;right:0;top:0;color:var(--mut)}.hidN #nlL .li .a small,.hidN #rcL .li .a small{color:var(--mut)}
 .mkT{cursor:pointer;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
 .rcl{margin:4px -16px 8px;max-height:58vh;overflow:auto}.rcl .li{padding:10px 16px}.rcl .li .c{flex-wrap:wrap;row-gap:3px}.rcl .li .c>span:first-child{flex:1 1 100%}#rcH b.thu{color:var(--thu)}
 .lg button{display:block;width:100%;border:0;background:none;padding:8px 0;text-align:left}
@@ -1035,7 +1036,7 @@ var AL = (function () {
 <script>
 (function () {
   'use strict';
-  var VER = '03/12/2026-f';
+  var VER = '03/12/2026-g';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -1370,6 +1371,7 @@ var AL = (function () {
     (window.requestAnimationFrame || setTimeout)(function () { rq = 0; try { renderNow(); } catch (e) { console.error(e); toast('Có lỗi khi hiển thị: ' + (e && e.message)); } });
   }
   function renderNow() {
+    document.body.classList.toggle('hidN', !!S.hide); // che cả số tiền trong các popup chi tiết đang mở
     $('vTitle').textContent = TITLES[S.view];
     if (S.view === 'cal') $('pLbl').textContent = 'Tháng ' + (+S.cm.slice(5)) + '/' + S.cm.slice(0, 4);
     else $('pLbl').textContent = perLabel();
@@ -1696,7 +1698,8 @@ var AL = (function () {
   // vai trò của một khoản trong dự án (khoản vay nợ gắn dự án: vay / trả gốc)
   function pjRole(r) { return r.t === 'no' ? (r.v === 'vay' ? 'vay' : r.v === 'tra' ? 'tra' : r.v === 'cho' ? 'cp' : 'dt') : r.jr || guessJr(r.t, r.c, r.n); }
   var PJK = { vao: ['Tổng vốn đã vào', ['von', 'gop', 'vay']], von: ['Gia đình bỏ vào', ['von']], gop: ['Vốn góp nhận', ['gop', 'hv']], vay: ['Vay / mượn', ['vay']], no: ['Còn nợ vay', ['vay', 'tra']], tra: ['Đã trả gốc vay', ['tra']], lai: ['Đã trả lãi / chia lời', ['lai']], cp: ['Chi phí dự án', ['cp']], dt: ['Doanh thu / lợi nhuận', ['dt']] };
-  function openPjL(n, k) {
+  function openPjL(n, k, keep) {
+    if (!keep && hidBlock()) return;
     var f = k && PJK[k];
     var L = S.rows.concat(S.moves).filter(function (r) { return r.j === n && !/~$/.test(r.id) && (!f || f[1].indexOf(pjRole(r)) >= 0); }).sort(function (a, b) { return a.d < b.d ? 1 : a.d > b.d ? -1 : b.a - a.a; });
     S.rc = ''; S.rcJ = n; S.rcK = k || '';
@@ -1709,6 +1712,7 @@ var AL = (function () {
   }
   // popup các khoản của một mục trong báo cáo
   function openRc(c, t) {
+    if (hidBlock()) return;
     S.rcJ = ''; S.rcK = ''; $('rcGo').textContent = 'Xem trong Sổ';
     var L = (S.rr || []).filter(function (r) { return r.t === t && (r.c === c || grp(r.c) === c); }).sort(function (a, b) { return a.d < b.d ? 1 : a.d > b.d ? -1 : b.a - a.a; });
     var sum = L.reduce(function (x, r) { return x + r.a; }, 0);
@@ -1959,10 +1963,18 @@ var AL = (function () {
   // Con số nào che được thì mang class "mkT"; trạng thái chung S.hide, mọi tab cùng ẩn / cùng hiện.
   function hideT() {
     var y = window.scrollY; S.hide = !S.hide; render(); window.scrollTo(0, y);
+    if (!$('rcM').classList.contains('hide') && S.rcJ) openPjL(S.rcJ, S.rcK, true);
     if (!$('noM').classList.contains('hide')) paintNoB();
     if (!$('nlM').classList.contains('hide') && NOL) openNoL(NOL.k, true);
   }
   document.addEventListener('click', function (e) { var t = e.target.closest('.mkT'); if (!t) return; e.stopPropagation(); e.preventDefault(); hideT(); }, true);
+  // đang che số: không mở được chi tiết (từng người, từng khoản, popup dự án / mục) – tránh lộ số qua các khoản con
+  function hidBlock() { if (!S.hide) return false; toast('Đang che số. Chạm vào con số để hiện trước'); return true; }
+  document.addEventListener('click', function (e) {
+    if (!S.hide) return;
+    var t = e.target.closest('#noL [data-nok], .noc [data-nok], #nlL .li, #rcL .li, .pjg .pjk, [data-pjsee], [data-pjadd], #vRep .lg button[data-c]');
+    if (!t) return; e.stopPropagation(); e.preventDefault(); hidBlock();
+  }, true);
   // máy chủ (Code.gs) cũ chưa biết cột Dự án / Vay nợ → lưu sẽ mất thông tin (vay bị ghi thành chi) → chặn và nhắc cập nhật
   var SRV_MIN = '28/11/2026-e';
   function vNum(v) { var m = /^(\d\d)\/(\d\d)\/(\d{4})-?([a-z]?)/.exec(v || ''); return m ? +(m[3] + m[2] + m[1]) * 100 + (m[4] ? m[4].charCodeAt(0) - 96 : 0) : 0; }
@@ -2270,6 +2282,7 @@ var AL = (function () {
   // gắn khoản cũ vào dự án: gợi ý khoản đầu tư, vay mượn, góp vốn, khoản lớn
   var PJ = null;
   function openPj(n) {
+    if (hidBlock()) return; // danh sách khoản cũ có số tiền
     var L = S.rows.filter(function (r) { return !r.j && (isInv(r.c) || r.a >= 1e7 || /vay|muon|gop von|goi von|du an|chia lai|chia loi|tra lai/.test(norm(r.n + ' ' + r.c))); }).sort(function (a, b) { return a.d < b.d ? 1 : -1; }).slice(0, 200);
     PJ = { n: n, L: L.map(function (r) { return { r: r, on: /du an|gop von|goi von/.test(norm(r.c + ' ' + r.n)), jr: guessJr(r.t, r.c, r.n) }; }) };
     $('pjT').textContent = 'Thêm khoản vào "' + n + '"';
@@ -2379,7 +2392,7 @@ var AL = (function () {
     var op = function (id) { return !$(id).classList.contains('hide'); };
     if (op('noM')) paintNoB();
     if (op('nlM') && NOL) openNoL(NOL.k, true);
-    if (op('rcM')) { if (S.rcJ) openPjL(S.rcJ, S.rcK); }
+    if (op('rcM')) { if (S.rcJ) openPjL(S.rcJ, S.rcK, true); }
   }
   function openNoB() { paintNoB(); show('noM'); poll(); }
   function eyeIc() { return '<svg class="i" viewBox="0 0 24 24">' + (S.hide ? EYE_OFF : EYE_ON) + '</svg>'; }
@@ -2398,6 +2411,7 @@ var AL = (function () {
   // chi tiết một người cho vay
   var NOL = null;
   function openNoL(k, keep) {
+    if (!keep && hidBlock()) return;
     var o = noBook(S.me).find(function (x) { return x.k === k; }); if (!o) return; NOL = o;
     $('nlT').textContent = o.name;
     $('nlS').innerHTML = (o.vay ? '<div><small>Đã vay</small><b>' + mk(fmt(o.vay)) + '</b></div><div><small>Đã trả gốc</small><b>' + mk(fmt(o.tra)) + '</b></div><div class="w2"><small>Còn nợ</small><b class="neg big">' + mk(fmt(Math.max(0, o.owe))) + ' đ</b></div>' + (o.lai ? '<div class="w2"><small>Lãi đã trả (đã tính vào chi)</small><b>' + mk(fmt(o.lai)) + '</b></div>' : '') : '') +
