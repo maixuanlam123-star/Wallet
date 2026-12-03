@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
  */
 
-var VER = '29/11/2026-a'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '03/12/2026-f'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -375,7 +375,7 @@ function evOccs_(ev, n) {
   return out;
 }
 function evTitle_(ev, yr) {
-  var nth = ev.y && yr > ev.y ? (ev.k === 'gio' ? ' (' + (yr - ev.y) + ' năm)' : ev.k === 'sn' ? ' (' + (yr - ev.y) + ' tuổi)' : '') : '';
+  var nth = ev.y && yr > ev.y ? (ev.k === 'gio' ? '' : ev.k === 'sn' ? ' (' + (yr - ev.y) + ' tuổi)' : '') : '';
   return ev.n + nth;
 }
 // tạo lại các lần nhắc của 1 sự kiện; trả '' hoặc lỗi
@@ -637,6 +637,35 @@ function rowIn_(o) {
 
 function list_(gen) {
   if (gen && gen === gen_()) return { ok: true, same: true, gen: gen, pgen: pgen_(), ver: VER };
+  // khoá bộ nhớ đệm = gen + số dòng Sheet (thêm dòng tay mà onEdit không chạy vẫn đọc lại); giữ tối đa 10 phút
+  var key = gen_() + ':' + sheet_().getLastRow(), rows = rowsCached_(key);
+  if (!rows) { rows = rowsRead_(); rowsPut_(gen_() + ':' + sheet_().getLastRow(), rows); }
+  return {
+    ok: true, gen: gen_(), rows: rows, me: ME_, users: users_(), cats: cats_(), budget: budget_(), bal: bal_(), projects: projects_(), pgen: pgen_(), events: events_(), calOn: props_().getProperty('calOn') === '1', ver: VER,
+    hasKey: !!props_().getProperty('gemKey'),
+    model: props_().getProperty('gemModel') || ''
+  };
+}
+// Sổ đọc từ Sheet được giữ trong bộ nhớ đệm theo "đời" dữ liệu (gen): máy thứ hai, thứ ba hỏi cùng lúc
+// không phải đọc lại cả Sheet → đồng bộ nhanh hơn. Ghi / sửa tay Sheet → gen đổi → tự đọc lại.
+function rowsCached_(g) {
+  var c = cache_(); if (!c) return null;
+  try {
+    var n = +(c.get('L:' + g + ':n') || 0); if (!n) return null;
+    var s = ''; for (var i = 0; i < n; i++) { var p = c.get('L:' + g + ':' + i); if (p == null) return null; s += p; }
+    return JSON.parse(s);
+  } catch (e) { return null; }
+}
+function rowsPut_(g, rows) {
+  var c = cache_(); if (!c) return;
+  try {
+    var s = JSON.stringify(rows), K = 90000, n = Math.ceil(s.length / K) || 1;
+    if (n > 80) return; // sổ quá lớn cho bộ nhớ đệm → luôn đọc Sheet
+    for (var i = 0; i < n; i++) c.put('L:' + g + ':' + i, s.slice(i * K, (i + 1) * K), 600);
+    c.put('L:' + g + ':n', String(n), 600);
+  } catch (e) {}
+}
+function rowsRead_() {
   var sh = sheet_(), tz = tz_();
   var n = sh.getLastRow() - 1, rows = [];
   if (n > 0) {
@@ -652,11 +681,7 @@ function list_(gen) {
     fix.forEach(function (f) { sh.getRange(f[0], 1).setValue(f[1]); });
     if (fix.length) bump_();
   }
-  return {
-    ok: true, gen: gen_(), rows: rows, me: ME_, users: users_(), cats: cats_(), budget: budget_(), bal: bal_(), projects: projects_(), pgen: pgen_(), events: events_(), calOn: props_().getProperty('calOn') === '1', ver: VER,
-    hasKey: !!props_().getProperty('gemKey'),
-    model: props_().getProperty('gemModel') || ''
-  };
+  return rows;
 }
 
 function idRows_(sh) {
