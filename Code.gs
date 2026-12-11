@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
  */
 
-var VER = '11/12/2026-d'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '11/12/2026-g'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -73,6 +73,7 @@ function handle_(b) {
     case 'photoEdit': return phLock_(function () { return photoEdit_(b); });
     case 'photoDel': return phLock_(function () { return photoDel_(b.id); });
     case 'cfgSet': return cfgSet_(b);
+    case 'uiSet': return uiSet_(b.ui || {});
     case 'evSave': return withLock_(function () { return evSave_(b.ev || {}); });
     case 'evDel': return withLock_(function () { return evDel_(b.id); });
     case 'calOn': return withLock_(function () { return calOn_(!!b.on); });
@@ -242,9 +243,30 @@ function budget_() {
   return { total: 0, cats: {} };
 }
 
+// Lựa chọn trên máy của từng người (giao diện, chế độ đọc bill, nhắc đã cất, đề xuất đã bỏ qua…) – đồng bộ giữa các máy.
+// Mỗi mục một Thuộc tính 'ui_<người>_<mục>' (≤ 8 KB). Không đổi gen: máy khác nhận ở lần hỏi kế tiếp (list trả ui cả khi sổ không đổi).
+var UI_KEYS = ['rev', 'mode', 'multi', 'direct', 'fixno']; // giao diện, ảnh, ví mặc định, nhắc đã cất: mỗi máy tự chọn, không đồng bộ
+function ui_() {
+  var all = props_().getProperties(), pre = 'ui_' + ME_ + '_', o = {};
+  Object.keys(all).forEach(function (k) { if (k.indexOf(pre) === 0 && UI_KEYS.indexOf(k.slice(pre.length)) >= 0) o[k.slice(pre.length)] = all[k]; });
+  return o;
+}
+function uiSet_(ui) {
+  var P = props_(), n = 0;
+  Object.keys(ui).forEach(function (k) {
+    if (UI_KEYS.indexOf(k) < 0) return;
+    var v = ui[k], key = 'ui_' + ME_ + '_' + k;
+    if (v === null || v === undefined) P.deleteProperty(key); else if (String(v).length <= 8000) P.setProperty(key, String(v)); else return;
+    n++;
+  });
+  return { ok: true, n: n };
+}
+function dupNo_() { try { return JSON.parse(props_().getProperty('dupno') || '[]') || []; } catch (e) { return []; } }
 function cfgSet_(b) {
   var P = props_(), res = { ok: true };
   bump_();
+  // các cặp khoản người dùng đã xác nhận "không phải trùng" (Cài đặt → Kiểm tra khoản trùng): 'idA|idB', tối đa 1500 cặp
+  if (b.dupNo) { var dn = dupNo_(); b.dupNo.forEach(function (k) { k = String(k || '').slice(0, 60); if (/^[^|]+\|[^|]+$/.test(k) && dn.indexOf(k) < 0) dn.push(k); }); P.setProperty('dupno', JSON.stringify(dn.slice(-1500))); res.dupNo = dn.slice(-1500); }
   if (b.projects) { var pl = []; b.projects.forEach(function (n) { n = String(n || '').trim().slice(0, 60); if (n && pl.indexOf(n) < 0) pl.push(n); }); P.setProperty('projects', JSON.stringify(pl)); res.projects = pl; }
   if (b.bal) { var sg = function (v) { return Math.abs(numOf_(v)) * (/^\s*-/.test(String(v)) ? -1 : 1); }, bl = { tm: sg(b.bal.tm), nh: sg(b.bal.nh) }; /* số dư gốc có thể âm */ P.setProperty(balKey_(), JSON.stringify(bl)); res.bal = bl; }
   if (b.budget) {
@@ -679,14 +701,14 @@ function rowIn_(o) {
 }
 
 function list_(gen) {
-  if (gen && gen === gen_()) return { ok: true, same: true, gen: gen, pgen: pgen_(), ver: VER };
+  if (gen && gen === gen_()) return { ok: true, same: true, gen: gen, pgen: pgen_(), ver: VER, ui: ui_() };
   // khoá bộ nhớ đệm = gen + số dòng Sheet (thêm dòng tay mà onEdit không chạy vẫn đọc lại); giữ tối đa 10 phút
   // Chốt gen + số dòng TRƯỚC khi đọc: nếu máy khác ghi trong lúc đang đọc, sổ vừa đọc vẫn mang gen cũ
   // → máy hỏi sẽ tải lại lần sau, và không cất sổ cũ dưới gen mới (trước: khoản vừa ghi "biến mất" tới lần ghi sau).
   var g = gen_(), key = g + ':' + sheet_().getLastRow(), rows = rowsCached_(key);
   if (!rows) { rows = rowsRead_(); if (gen_() === g) rowsPut_(key, rows); }
   return {
-    ok: true, gen: g, rows: rows, me: ME_, users: users_(), cats: cats_(), budget: budget_(), bal: bal_(), projects: projects_(), pgen: pgen_(), events: events_(), calOn: props_().getProperty('calOn') === '1', ver: VER,
+    ok: true, gen: g, rows: rows, me: ME_, users: users_(), cats: cats_(), budget: budget_(), bal: bal_(), projects: projects_(), dupNo: dupNo_(), ui: ui_(), pgen: pgen_(), events: events_(), calOn: props_().getProperty('calOn') === '1', ver: VER,
     hasKey: !!props_().getProperty('gemKey'),
     model: props_().getProperty('gemModel') || ''
   };
