@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
  */
 
-var VER = '11/12/2026-c'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '11/12/2026-d'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -811,6 +811,14 @@ var _brx = null;
 function normVN_(s) {
   return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/[^a-z0-9+&]+/g, ' ').replace(/&/g, ' ').trim();
 }
+// Nơi là nền tảng nhiều dịch vụ (Grab, Be, Shopee, Lazada, Tiki…): nội dung cụ thể hơn thì theo nội dung
+// ("Đặt món ăn qua Grab" là ăn uống, "Mua bỉm và đồ ăn" qua Grab là đi chợ – không phải đi xe).
+var PLAT_RX_ = /^(Grab|Be|Xanh SM|Shopee|Lazada|Tiki)$/, NOT_RIDE_RX_ = /\b(do an|mon an|dat mon|food|bim|sua|mua|giao hang|ship|mart|thuc pham)\b/;
+function brandPick_(p, n) {
+  var bp = brandOf_(p), bn = brandOf_(n);
+  if (bp && PLAT_RX_.test(bp.n)) { if (bn && bn.n !== bp.n) return bn; if (bp.k === 'xe' && NOT_RIDE_RX_.test(normVN_(n))) return null; }
+  return bp || bn;
+}
 function brandOf_(txt) {
   var t = normVN_(txt); if (!t) return null;
   if (!_brx) _brx = BRANDS.map(function (b) { return [b[0], b[1], new RegExp(b[2])]; });
@@ -841,7 +849,7 @@ function placeHistory_() {
   if (n <= 0) return map;
   sh.getRange(2, 1, n, NCOL).getValues().forEach(function (r) {
     if (!r[6] || /thu|chuy|vay|no/i.test(normVN_(r[2]))) return;
-    var b = brandOf_(r[6]), key = b ? 'b:' + b.n : 'p:' + normVN_(r[6]);
+    var b = brandPick_(r[6], r[5]), key = b ? 'b:' + b.n : 'p:' + normVN_(r[6]);
     var o = map[key] || (map[key] = {}); o[r[3]] = (o[r[3]] || 0) + 1;
   });
   return map;
@@ -851,7 +859,7 @@ function smartCat_(items, cats) {
   items.forEach(function (it) {
     it.n = cleanTxt_(it.n); it.p = cleanTxt_(it.p);
     if (it.t !== 'chi') return;
-    var b = brandOf_(it.p) || brandOf_(it.n);
+    var b = brandPick_(it.p, it.n);
     if (b && !/^(Nhà hàng|Chợ|Bệnh viện|Học phí|Gửi xe|Nước sạch)$/.test(b.n) && (!it.p || normVN_(it.p) === normVN_(b.n) || it.p === it.p.toUpperCase())) it.p = b.n;
     if (!it.n || normVN_(it.n) === normVN_(it.p)) it.n = (b && KIND_LBL[b.k] ? KIND_LBL[b.k] + ' ' : '') + (it.p || '');
     if (b && /MoMo\)$/.test(b.n)) it.n = 'Đi xe Grab / Xanh SM (trả qua MoMo)'; // thẻ "TAI MOMO HO CHI MINH" = đi xe trả qua MoMo

@@ -1080,7 +1080,7 @@ var AL = (function () {
 /*@@ js/app/00-dau.js @@*/
 (function () {
   'use strict';
-  var VER = '11/12/2026-c';
+  var VER = '11/12/2026-d';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -1454,6 +1454,13 @@ var AL = (function () {
   var BRX = BRANDS.map(function (b) { return [b[0], b[1], new RegExp(b[2])]; });
   function normB(s) { return norm(s).replace(/[^a-z0-9+&]+/g, ' ').replace(/&/g, ' ').trim(); }
   var BRC = new Map();
+  // nơi là nền tảng nhiều dịch vụ (Grab, Be, Shopee…): nội dung cụ thể hơn thì theo nội dung (đặt đồ ăn / mua bỉm qua Grab không phải đi xe)
+  var PLAT_RX = /^(Grab|Be|Xanh SM|Shopee|Lazada|Tiki)$/, NOT_RIDE_RX = /\b(do an|mon an|dat mon|food|bim|sua|mua|giao hang|ship|mart|thuc pham)\b/;
+  function brandPick(p, n) {
+    var bp = brandOf(p), bn = brandOf(n);
+    if (bp && PLAT_RX.test(bp.n)) { if (bn && bn.n !== bp.n) return bn; if (bp.k === 'xe' && NOT_RIDE_RX.test(norm(n || ''))) return null; }
+    return bp || bn;
+  }
   function brandOf(txt) { var key = String(txt || ''); if (BRC.has(key)) return BRC.get(key); var r = brandOf0(key); if (BRC.size > 20000) BRC.clear(); BRC.set(key, r); return r; }
   // tên chuẩn cho nội dung chuyển khoản / quẹt thẻ còn nguyên mã (GD THE…, APPCODE…)
   function rawTx(n) { return /\b(gd|appcode|so the|ma gd|ft\d{6})\b/i.test(norm(n)) || /^[A-Z0-9 .\/:-]{20,}$/.test(n || ''); }
@@ -2958,8 +2965,8 @@ var AL = (function () {
     return callScript({ action: 'update', row: clean(r) }).then(function (j) {
       if (!j || !j.ok) throw new Error((j && j.error) || 'Không lưu được');
       saveCfg();
-      var src = r.p || r.n, k = src && mKey(src);
-      var same = old.c !== r.c && k && k !== 'p:' ? MY().filter(function (x) { return x !== r && x.t === r.t && x.c !== r.c && mKey(x.p || x.n) === k; }) : [];
+      var src = r.p || r.n, k = src && pKey(r.p, r.n);
+      var same = old.c !== r.c && k && k !== 'p:' ? MY().filter(function (x) { return x !== r && x.t === r.t && x.c !== r.c && pKey(x.p, x.n) === k; }) : [];
       if (same.length) {
         var name = (brandOf(src) && !GENB.test(brandOf(src).n)) ? brandOf(src).n : src;
         toast('Đổi luôn ' + same.length + ' khoản khác ở ' + name + ' sang ' + catLabel(r.c) + '?', 'Đổi luôn', function () { sameFix(same, r.c); }, 10000);
@@ -3289,19 +3296,21 @@ var AL = (function () {
     return { items: items, note: String(j.ghichu || '').slice(0, 300) };
   }
   var GENB = /^(Nhà hàng|Chợ|Bệnh viện|Học phí|Gửi xe|Nước sạch)$/;
+  // khoá "cùng một nơi" xét cả nội dung: Grab đi xe ≠ Grab đặt đồ ăn / mua đồ
+  function pKey(p, n) { if (!p && !n) return ''; var b = brandPick(p, n); return b && !GENB.test(b.n) ? 'b:' + b.n : p ? 'p:' + normB(p) : mKey(n); }
   function mKey(txt) { var b = brandOf(txt); return b && !GENB.test(b.n) ? 'b:' + b.n : 'p:' + normB(txt); }
   function smartCatC(items) {
     var hist = null;
     items.forEach(function (it) {
       it.n = cleanTxt(it.n); it.p = cleanTxt(it.p);
       if (it.t !== 'chi') return;
-      var b = brandOf(it.p) || brandOf(it.n);
+      var b = brandPick(it.p, it.n);
       if (b && !GENB.test(b.n) && (!it.p || normB(it.p) === normB(b.n) || it.p === it.p.toUpperCase())) it.p = b.n;
       if (!it.n || normB(it.n) === normB(it.p)) it.n = (b && b.k === 'cafe' ? 'Cà phê ' : b && b.k === 'an' ? 'Ăn uống ' : '') + (it.p || '');
       if (b && /MoMo\)$/.test(b.n)) it.n = 'Đi xe Grab / Xanh SM (trả qua MoMo)'; // thẻ "TAI MOMO HO CHI MINH" = đi xe trả qua MoMo
       else if (rawTx(it.n)) it.n = it.p ? 'Thanh toán tại ' + it.p : it.n; // nội dung còn mã giao dịch → viết gọn
-      if (!hist) { hist = {}; S.rows.forEach(function (r) { if (r.t !== 'chi' || !r.p) return; var k = mKey(r.p), o = hist[k] || (hist[k] = {}); o[r.c] = (o[r.c] || 0) + 1; }); }
-      var h = it.p && hist[mKey(it.p)], best = '';
+      if (!hist) { hist = {}; S.rows.forEach(function (r) { if (r.t !== 'chi' || !r.p) return; var k = pKey(r.p, r.n), o = hist[k] || (hist[k] = {}); o[r.c] = (o[r.c] || 0) + 1; }); }
+      var h = it.p && hist[pKey(it.p, it.n)], best = '';
       if (h) Object.keys(h).forEach(function (c) { if (S.cats.chi.indexOf(c) >= 0 && (!best || h[c] > h[best])) best = c; });
       if (best) { it.c = best; it.why = 'theo các lần trước ở ' + it.p; return; }
       if (b) { var c = catFor(b.k); if (c) { it.c = c; it.why = 'theo tên quán'; } }
@@ -3770,26 +3779,34 @@ var AL = (function () {
   };
   $('mnPdf').onclick = function () { hide('menuM'); $('fPdf').click(); };
   var fixes = [];
+  // đề xuất anh đã bỏ tích (giữ nguyên) → nhớ trong máy, lần sau không hiện lại (đề xuất khác đi thì mới hỏi lại)
+  var LS_FIXNO = 'thu-chi-gd-fixno', FIXNO = {};
+  try { FIXNO = JSON.parse(localStorage.getItem(LS_FIXNO) || '{}') || {}; } catch (e) {}
   $('mnFix').onclick = function () {
     hide('menuM');
     fixes = [];
     MY().forEach(function (r) {
       var orph = (r.t === 'thu' ? S.cats.thu : S.cats.chi).indexOf(r.c) < 0;
       if (!orph && (r.t !== 'chi' || isInv(r.c))) return;
-      var b = r.t === 'chi' && !isInv(r.c) ? brandOf(r.p) || brandOf(r.n) : null, c = b ? catFor(b.k) : '', n = cleanTxt(r.n);
+      // CHỈ đổi mục khi khoản đang ở mục đã xoá hoặc mục "… khác" (chưa phân loại). Mục anh đã tự chọn (vd "Con yêu / Bỉm" mua qua Grab)
+      // thì giữ nguyên – trước đây app đổi theo tên quán nên đề xuất sai hàng loạt (Grab → đi lại, Aeon → siêu thị, Shopee → quần áo…)
+      var loose = orph || /\bkhac\b/.test(norm(sub(r.c) || grp(r.c)));
+      var b = r.t === 'chi' && !isInv(r.c) ? brandPick(r.p, r.n) : null, c = b && loose ? catFor(b.k) : '', n = cleanTxt(r.n);
       if (orph && !c) c = nearCat(r.c, r.t);
       var GEN = /^(Nhà hàng|Chợ|Bệnh viện|Học phí|Gửi xe|Nước sạch)$/, nv = {};
-      if (b && !GEN.test(b.n) && r.p && r.p !== b.n && brandOf(r.p) && (normB(cleanTxt(r.p)) === normB(b.n) || r.p === r.p.toUpperCase())) nv.p = b.n;
-      if (b && !GEN.test(b.n) && (!n || normB(n) === normB(b.n) || normB(n) === normB(r.p))) n = (b.k === 'cafe' ? 'Cà phê ' : b.k === 'an' ? 'Ăn uống ' : '') + b.n;
+      if (b && !GEN.test(b.n) && !PLAT_RX.test(b.n) && r.p && r.p !== b.n && brandOf(r.p) && (normB(cleanTxt(r.p)) === normB(b.n) || r.p === r.p.toUpperCase())) nv.p = b.n;
+      if (b && !GEN.test(b.n) && !PLAT_RX.test(b.n) && (!n || normB(n) === normB(b.n) || normB(n) === normB(r.p))) n = (b.k === 'cafe' ? 'Cà phê ' : b.k === 'an' ? 'Ăn uống ' : '') + b.n;
       if (c && c !== r.c) nv.c = c;
       if (n && n !== r.n) nv.n = n;
-      if (nv.c || nv.n || nv.p) fixes.push({ r: r, nv: nv, b: b, orph: orph });
+      if ((nv.c || nv.n || nv.p) && FIXNO[r.id] !== JSON.stringify(nv)) fixes.push({ r: r, nv: nv, b: b, orph: orph }); // khoản anh đã bỏ tích lần trước: không hỏi lại
     });
-    $('fixH').textContent = fixes.length ? 'App tìm thấy ' + fixes.length + ' khoản có thể xếp lại (đang ở mục đã xoá, sai mục theo tên quán, hoặc có mã giao dịch trong nội dung). Bỏ dấu tích ở khoản nào anh muốn giữ nguyên.' : 'Các khoản trong sổ đã đúng mục theo tên quán, không có gì cần sửa.';
+    var nO = fixes.filter(function (f) { return f.orph && f.nv.c; }).length, nK = fixes.filter(function (f) { return !f.orph && f.nv.c; }).length, nN = fixes.filter(function (f) { return !f.nv.c; }).length;
+    $('fixH').textContent = fixes.length ? 'App tìm thấy ' + [nO ? nO + ' khoản đang ở mục đã bị xoá khỏi danh mục' : '', nK ? nK + ' khoản ở mục "khác" xếp được theo tên quán' : '', nN ? nN + ' khoản chỉ cần viết gọn nội dung / tên quán (bỏ mã giao dịch)' : ''].filter(Boolean).join(', ') +
+      '. Mục anh đã tự chọn được giữ nguyên. Bỏ dấu tích ở khoản nào không muốn sửa.' : 'Không có khoản nào cần xếp lại.';
     $('fixL').innerHTML = fixes.map(function (f, i) {
       var r = f.r;
       return '<label class="fx"><input type="checkbox" checked data-i="' + i + '"><span><b>' + esc(f.nv.n || r.n) + ' <span style="font-weight:600">−' + fmt(r.a) + '</span></b>' +
-        (f.nv.c ? '<small><s>' + esc(r.c) + '</s>' + (f.orph ? ' (mục đã xoá)' : '') + ' → <em>' + esc(f.nv.c) + '</em></small>' : '') +
+        (f.nv.c ? '<small>Mục: ' + (f.orph ? '<s>' + esc(r.c) + '</s> (mục này đã bị xoá khỏi danh mục)' : esc(r.c)) + ' → <em>' + esc(f.nv.c) + '</em></small>' : '<small>Mục giữ nguyên: ' + esc(r.c) + '</small>') +
         (f.nv.n ? '<small>Nội dung cũ: ' + esc(r.n) + '</small>' : '') + '<small>' + dmy(r.d) + (r.p ? ', ' + esc(r.p) : '') + '</small></span></label>';
     }).join('');
     $('fixGo').classList.toggle('hide', !fixes.length);
@@ -3797,14 +3814,17 @@ var AL = (function () {
   };
   $('fixGo').onclick = function () {
     var pick = [];
-    $('fixL').querySelectorAll('input:checked').forEach(function (c) { pick.push(fixes[+c.dataset.i]); });
-    if (!pick.length) { hide('fixM'); return; }
+    $('fixL').querySelectorAll('input').forEach(function (c) { var f = fixes[+c.dataset.i]; if (c.checked) { pick.push(f); delete FIXNO[f.r.id]; } else FIXNO[f.r.id] = JSON.stringify(f.nv); });
+    try { localStorage.setItem(LS_FIXNO, JSON.stringify(FIXNO)); } catch (e) {}
+    if (!pick.length) { hide('fixM'); toast('Đã giữ nguyên, lần sau không hỏi lại các khoản này'); return; }
     var olds = pick.map(function (f) { return clean(f.r); });
     pick.forEach(function (f) { Object.assign(f.r, f.nv); });
     hide('fixM'); render();
     callScript({ action: 'updMany', rows: pick.map(function (f) { return clean(f.r); }) }).then(function (j) {
       if (!j || !j.ok) throw new Error((j && j.error) || 'Máy chủ còn Code.gs cũ – dán Code.gs mới rồi triển khai lại');
-      saveCfg(); toast('Đã xếp lại ' + j.n + ' khoản');
+      saveCfg();
+      if (j.n < pick.length) toast('Chỉ lưu được ' + j.n + ' / ' + pick.length + ' khoản (khoản còn lại có thể đã bị xoá / sửa ở máy khác). Bấm làm mới rồi thử lại.', null, null, 8000);
+      else toast('Đã xếp lại ' + j.n + ' khoản');
     }).catch(function (e) { pick.forEach(function (f, i) { Object.assign(f.r, olds[i]); }); render(); toast('Chưa sửa được: ' + netErr(e)); });
   };
 /*@@/ js/app/19-nguoi-dung.js @@*/
