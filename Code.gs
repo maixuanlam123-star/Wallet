@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
  */
 
-var VER = '03/12/2026-f'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '11/12/2026-a'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -16,9 +16,10 @@ var JROLE = { von: 'Vốn gia đình bỏ vào', gop: 'Nhận vốn góp', vay: 
 function jrOf_(v) { var s = normVN_(v); if (s === 'tra goc hoan von') return 'tra'; for (var k in JROLE) if (s && (s === k || s === normVN_(JROLE[k]))) return k; return ''; } // tên cũ 'Trả gốc / hoàn vốn' = trả gốc vay
 var NCOL = HEAD.length;
 // vay nợ: Loại = Vay / Trả nợ / Cho vay / Thu nợ, Mục = Cá nhân / Ngân hàng / Vợ chồng, Nơi mua / Người nhận = tên người cho vay
-var NOV = { vay: 'Vay', tra: 'Trả nợ', cho: 'Cho vay', thu: 'Thu nợ' };
-function novOf_(v) { var s = normVN_(v); return /^cho vay/.test(s) ? 'cho' : /^thu no/.test(s) ? 'thu' : /^tra no|^tra vay/.test(s) ? 'tra' : /^vay/.test(s) ? 'vay' : ''; }
-var DEFAULT_PASS = 'admin';
+// Trả lãi / Nhận lãi: tiền lãi giữa vợ chồng (Mục = Vợ chồng) – chỉ đổi ví, không tính thu chi
+var NOV = { vay: 'Vay', tra: 'Trả nợ', cho: 'Cho vay', thu: 'Thu nợ', tl: 'Trả lãi', nl: 'Nhận lãi' };
+function novOf_(v) { var s = normVN_(v); return /^cho vay/.test(s) ? 'cho' : /^thu no/.test(s) ? 'thu' : /^tra no|^tra vay/.test(s) ? 'tra' : /^vay/.test(s) ? 'vay' : /^tra lai$/.test(s) ? 'tl' : /^nhan lai$/.test(s) ? 'nl' : ''; }
+var DEFAULT_PASS = 'admin', PASS_MIN = 6;
 var DEF_CATS = {
   chi: ['Ăn uống', 'Cà phê – trà sữa', 'Đi chợ – siêu thị', 'Điện nước – internet', 'Xăng xe – đi lại', 'Nhà cửa – đồ dùng',
         'Con cái – học hành', 'Sức khoẻ', 'Mua sắm – quần áo', 'Hiếu hỉ – biếu tặng', 'Giải trí – du lịch',
@@ -49,18 +50,22 @@ function doPost(e) {
 function handle_(b) {
   b = b || {};
   var me = whoAmI_(b.token);
+  if (!me && LOCKED_) return { ok: false, locked: true, error: 'Nhập sai mật khẩu quá nhiều lần. Thử lại sau 15 phút.' };
   if (!me) return { ok: false, auth: false, error: 'Sai mật khẩu' };
   ME_ = me;
   switch (b.action) {
-    case 'login': return { ok: true, def: me === 'c' && !!auth_().def, ver: VER, me: me, users: users_() };
+    case 'login': var L = { ok: true, def: me === 'c' && !!auth_().def, ver: VER, me: me, users: users_() };
+      if (VIA_PASS_) { L.sess = sessNew_(me); L.weak = !L.def && String(b.token).trim().length < PASS_MIN; } // mật khẩu cũ ngắn → app nhắc đổi
+      return L;
+    case 'logout': if (isSess_(b.token)) sessEdit_(function (m) { delete m[sessKey_(b.token)]; }); return { ok: true };
+    case 'passChange': var pc = passChange_(b.pass, me); if (pc.ok) { sessDrop_(me, b.token); if (!isSess_(b.token)) pc.sess = sessNew_(me); } return pc;
     case 'list': return list_(b.gen);
     case 'add': return withLock_(function () { return add_(b.rows || []); });
     case 'update': return withLock_(function () { return update_(b.row || {}); });
-    case 'updMany': return withLock_(function () { var n = 0; (b.rows || []).forEach(function (r) { if (update_(r).ok) n++; }); return { ok: true, n: n }; });
+    case 'updMany': return withLock_(function () { return updMany_(b.rows || []); });
     case 'del': return withLock_(function () { return del_(b.ids || (b.id ? [b.id] : [])); });
     case 'bill': return bill_(b);
     case 'gemCfg': return gemCfg_();
-    case 'passChange': return passChange_(b.pass, me);
     case 'userSet': return userSet_(b, me);
     case 'photoList': return photoList_(b.pgen);
     case 'photoUp': return phLock_(function () { return photoUp_(b); });
@@ -107,11 +112,37 @@ function checkPass_(t) { return !!whoAmI_(t); }
 /* Hai người dùng: 'c' chồng (mật khẩu 'auth', chủ sổ), 'v' vợ (mật khẩu 'auth2', chồng đặt lần đầu). Tên hiển thị đổi được. */
 var ME_ = 'c';
 function auth2_() { var raw = props_().getProperty('auth2'); if (raw) { try { return JSON.parse(raw); } catch (e) {} } return null; }
+// Đăng nhập bằng mật khẩu một lần → máy nhận MÃ PHIÊN ngẫu nhiên ('s1.' + 64 ký tự), từ đó chỉ gửi mã phiên.
+// Máy không còn giữ mật khẩu; đăng xuất / đổi mật khẩu là mã phiên hết hiệu lực.
+// Chống dò mật khẩu: sai 5 lần liền → mọi lần nhập mật khẩu bị từ chối 15 phút (máy đã đăng nhập vẫn dùng bình thường).
+var SESS_MAX = 60, LF_MAX = 5, LF_TTL = 900, LOCKED_ = false, VIA_PASS_ = false;
+function isSess_(t) { return /^s1\.[0-9a-f]{64}$/.test(String(t || '')); }
+function sessAll_() { try { return JSON.parse(props_().getProperty('sess') || '{}') || {}; } catch (e) { return {}; } }
+function sessKey_(t) { return hash_('sess', String(t)); }
+function sessEdit_(fn) {
+  var lock = LockService.getScriptLock(); lock.waitLock(10000);
+  try { var m = sessAll_(), r = fn(m), ks = Object.keys(m); if (ks.length > SESS_MAX) ks.sort(function (a, b) { return m[a].t - m[b].t; }).slice(0, ks.length - SESS_MAX).forEach(function (k) { delete m[k]; }); props_().setProperty('sess', JSON.stringify(m)); return r; }
+  finally { lock.releaseLock(); }
+}
+function sessNew_(u) {
+  var t = 's1.' + (Utilities.getUuid() + Utilities.getUuid()).replace(/-/g, '').toLowerCase();
+  sessEdit_(function (m) { m[sessKey_(t)] = { u: u, t: Date.now() }; });
+  return t;
+}
+// bỏ các phiên của một người (keep = mã phiên được giữ lại)
+function sessDrop_(u, keep) { var kk = keep && isSess_(keep) ? sessKey_(keep) : ''; sessEdit_(function (m) { Object.keys(m).forEach(function (k) { if (m[k].u === u && k !== kk) delete m[k]; }); }); }
+function lfGet_() { var c = cache_(); return c ? +(c.get('lf') || 0) : 0; }
+function lfPut_(n) { var c = cache_(); if (!c) return; if (n) c.put('lf', String(n), LF_TTL); else c.remove('lf'); }
 function whoAmI_(t) {
+  LOCKED_ = false; VIA_PASS_ = false;
   if (!t) return '';
-  var a = auth_(); if (hash_(a.salt, String(t)) === a.hash) return 'c';
-  var v = auth2_(); if (v && hash_(v.salt, String(t)) === v.hash) return 'v';
-  return '';
+  if (isSess_(t)) { var s = sessAll_()[sessKey_(t)]; if (!s) return ''; return s.u === 'v' && !auth2_() ? '' : s.u; } // mã phiên: không đếm lần sai (không đoán được)
+  var n = lfGet_(); if (n >= LF_MAX) { LOCKED_ = true; return ''; }
+  var a = auth_(), who = '';
+  if (hash_(a.salt, String(t)) === a.hash) who = 'c';
+  else { var v = auth2_(); if (v && hash_(v.salt, String(t)) === v.hash) who = 'v'; }
+  if (who) { VIA_PASS_ = true; if (n) lfPut_(0); } else lfPut_(n + 1);
+  return who;
 }
 function users_() {
   var u = { c: 'Chồng', v: 'Vợ' };
@@ -121,7 +152,7 @@ function users_() {
 }
 function passOk_(p, who) {
   p = String(p || '').trim();
-  if (p.length < 4) return 'Mật khẩu cần ít nhất 4 ký tự';
+  if (p.length < PASS_MIN) return 'Mật khẩu cần ít nhất ' + PASS_MIN + ' ký tự';
   if (p === DEFAULT_PASS) return 'Không dùng mật khẩu "admin"';
   var other = who === 'c' ? auth2_() : auth_();
   if (other && hash_(other.salt, p) === other.hash) return 'Mật khẩu này trùng với của người kia, chọn mật khẩu khác';
@@ -147,6 +178,7 @@ function userSet_(b, me) {
     if (me !== 'c') return { ok: false, error: 'Chỉ chủ sổ mới đặt được mật khẩu cho người kia' };
     if (b.vPass === '') P.deleteProperty('auth2');
     else { var e = passOk_(b.vPass, 'v'); if (e) return { ok: false, error: e }; passSet_(b.vPass, 'v'); }
+    sessDrop_('v'); // đổi / tắt mật khẩu vợ → các máy của vợ phải đăng nhập lại
   }
   bump_();
   res.users = users_();
@@ -638,10 +670,12 @@ function rowIn_(o) {
 function list_(gen) {
   if (gen && gen === gen_()) return { ok: true, same: true, gen: gen, pgen: pgen_(), ver: VER };
   // khoá bộ nhớ đệm = gen + số dòng Sheet (thêm dòng tay mà onEdit không chạy vẫn đọc lại); giữ tối đa 10 phút
-  var key = gen_() + ':' + sheet_().getLastRow(), rows = rowsCached_(key);
-  if (!rows) { rows = rowsRead_(); rowsPut_(gen_() + ':' + sheet_().getLastRow(), rows); }
+  // Chốt gen + số dòng TRƯỚC khi đọc: nếu máy khác ghi trong lúc đang đọc, sổ vừa đọc vẫn mang gen cũ
+  // → máy hỏi sẽ tải lại lần sau, và không cất sổ cũ dưới gen mới (trước: khoản vừa ghi "biến mất" tới lần ghi sau).
+  var g = gen_(), key = g + ':' + sheet_().getLastRow(), rows = rowsCached_(key);
+  if (!rows) { rows = rowsRead_(); if (gen_() === g) rowsPut_(key, rows); }
   return {
-    ok: true, gen: gen_(), rows: rows, me: ME_, users: users_(), cats: cats_(), budget: budget_(), bal: bal_(), projects: projects_(), pgen: pgen_(), events: events_(), calOn: props_().getProperty('calOn') === '1', ver: VER,
+    ok: true, gen: g, rows: rows, me: ME_, users: users_(), cats: cats_(), budget: budget_(), bal: bal_(), projects: projects_(), pgen: pgen_(), events: events_(), calOn: props_().getProperty('calOn') === '1', ver: VER,
     hasKey: !!props_().getProperty('gemKey'),
     model: props_().getProperty('gemModel') || ''
   };
@@ -665,7 +699,13 @@ function rowsPut_(g, rows) {
     c.put('L:' + g + ':n', String(n), 600);
   } catch (e) {}
 }
+// Dòng gõ tay trong Sheet chưa có ID → gán ID để sửa được trong app. Việc gán làm trong khoá và đọc lại Sheet
+// trong khoá: máy khác đang thêm / xoá dòng cùng lúc thì ID không bị ghi nhầm sang dòng khác.
 function rowsRead_() {
+  var rows = rowsScan_(false);
+  return rows || withLock_(function () { return rowsScan_(true); });
+}
+function rowsScan_(fixIds) {
   var sh = sheet_(), tz = tz_();
   var n = sh.getLastRow() - 1, rows = [];
   if (n > 0) {
@@ -674,12 +714,10 @@ function rowsRead_() {
     for (var i = 0; i < vals.length; i++) {
       var r = vals[i];
       if (r[1] === '' && r[4] === '') continue;
-      if (!r[0]) { r[0] = newId_(); fix.push([i + 2, r[0]]); }
+      if (!r[0]) { if (!fixIds) return null; r[0] = newId_(); fix.push([i + 2, r[0]]); }
       rows.push(rowOut_(r, tz));
     }
-    // dòng gõ tay trong Sheet chưa có ID → gán ID để sửa được trong app
     fix.forEach(function (f) { sh.getRange(f[0], 1).setValue(f[1]); });
-    if (fix.length) bump_();
   }
   return rows;
 }
@@ -720,10 +758,37 @@ function update_(o) {
   return { ok: true };
 }
 
+// Sửa nhiều khoản (đổi tên mục, xếp lại mục…): đọc Sheet MỘT lần rồi ghi liền một mạch, các dòng liền nhau ghi chung.
+// Trước: mỗi khoản đọc lại cả cột ID + dòng cũ rồi ghi → đọc / ghi xen kẽ, vài trăm khoản mất hàng chục giây.
+function updMany_(list) {
+  var sh = sheet_(), n = sh.getLastRow() - 1;
+  if (n <= 0 || !list.length) return { ok: true, n: 0 };
+  var all = sh.getRange(2, 1, n, NCOL).getValues(), at = {}, put = {}, cnt = 0;
+  for (var i = 0; i < all.length; i++) if (all[i][0]) at[String(all[i][0])] = i;
+  list.forEach(function (o) {
+    var i = at[String(o.id)]; if (i === undefined) return;
+    var v = rowIn_(o); if (!v[1] || !v[4]) return;
+    var old = all[i]; v[8] = old[8] || v[8]; if (old[11]) v[11] = old[11]; // giữ nguồn ban đầu, giữ người ghi
+    if (put[i] === undefined) cnt++;
+    put[i] = v;
+  });
+  var ks = Object.keys(put).map(Number).sort(function (a, b) { return a - b; });
+  for (var k = 0; k < ks.length;) {
+    var s = k; while (k + 1 < ks.length && ks[k + 1] === ks[k] + 1) k++;
+    sh.getRange(ks[s] + 2, 1, k - s + 1, NCOL).setValues(ks.slice(s, k + 1).map(function (x) { return put[x]; }));
+    k++;
+  }
+  return { ok: true, n: cnt };
+}
+
 function del_(ids) {
   var sh = sheet_(), map = idRows_(sh), rs = [];
-  ids.forEach(function (id) { if (map[id]) rs.push(map[id]); });
-  rs.sort(function (a, b) { return b - a; }).forEach(function (r) { sh.deleteRow(r); });
+  ids.forEach(function (id) { if (map[id] && rs.indexOf(map[id]) < 0) rs.push(map[id]); });
+  rs.sort(function (a, b) { return b - a; });
+  for (var k = 0; k < rs.length;) { // các dòng liền nhau xoá một lần
+    var s = k; while (k + 1 < rs.length && rs[k + 1] === rs[k] - 1) k++;
+    sh.deleteRows(rs[k], k - s + 1); k++;
+  }
   return { ok: true, n: rs.length };
 }
 
@@ -1007,5 +1072,6 @@ function capQuyen() {
 function datLaiMatKhau() {
   props_().deleteProperty('auth');
   auth_();
+  lfPut_(0); // bỏ khoá tạm do nhập sai nhiều lần
   Logger.log('Mật khẩu của chủ sổ đã đặt lại thành: admin (mật khẩu của người kia giữ nguyên)');
 }
