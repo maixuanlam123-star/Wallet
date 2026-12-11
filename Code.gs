@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
  */
 
-var VER = '11/12/2026-a'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '11/12/2026-c'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -603,6 +603,17 @@ function isoOf_(v, tz) {
   return '';
 }
 
+// Máy POS in ngày kiểu Mỹ MM/DD/YYYY ("12/11/2026" = 11/12/2026) → đọc kiểu Việt ra 12/11, lệch cả tháng.
+// Ngày đọc được xa hơn 20 ngày (hoặc ở tương lai) mà đảo ngày ↔ tháng lại ra ngày trong 20 ngày gần đây → lấy ngày đảo.
+function swapD_(iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return !m || +m[3] > 12 || m[2] === m[3] ? '' : m[1] + '-' + m[3] + '-' + m[2]; }
+function dayDiff_(a, b) { return Math.round((Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 864e5); }
+function billDateFix_(iso, today) {
+  if (!iso || !today) return iso;
+  var k = dayDiff_(today, iso); if (k >= -1 && k <= 20) return iso;
+  var s = swapD_(iso), k2 = s ? dayDiff_(today, s) : -1;
+  return k2 >= 0 && k2 <= 20 ? s : iso;
+}
+
 function pad_(n) { n = String(n); return n.length < 2 ? '0' + n : n; }
 
 function dateOf_(iso) {
@@ -1032,7 +1043,7 @@ function parseGem_(txt, cats, today) {
       var tail = want.split(' / ').pop();
       for (var q = 0; q < ll.length && mi < 0; q++) if (ll[q].split(' / ').pop() === tail) mi = q;
     }
-    var d = isoOf_(g.ngay, 'Asia/Ho_Chi_Minh');
+    var d = billDateFix_(isoOf_(g.ngay, 'Asia/Ho_Chi_Minh'), today);
     if (d > today) { // đoán năm sai → lùi một năm
       var y = +d.slice(0, 4) - 1; d = y + d.slice(4);
       if (d > today) d = '';

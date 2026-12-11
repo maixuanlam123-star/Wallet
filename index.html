@@ -364,6 +364,13 @@ select.in2{appearance:auto}
 .fx s{color:var(--mut)}
 .fx em{font-style:normal;color:var(--pri);font-weight:700}
 
+/* Kiểm tra khoản trùng, sai ngày */
+.dupg{margin:0 0 14px;padding:4px 12px 2px;border-radius:14px;background:var(--soft)}
+.duph{font-weight:700;font-size:13.5px;padding:8px 0 4px}
+.dupg .fx{border-top-color:var(--line)}
+.dupk{margin-top:2px;color:var(--ink2)!important}
+.dupk b{display:inline;font-size:inherit;color:var(--pri)}
+.dupn b{font-weight:500;color:var(--mut);font-size:13.5px}
 /*@@/ css/3-lich-van-nien.css @@*/
 /*@@ css/4-man-nhap.css @@*/
 /* ================= màn hình nhập ================= */
@@ -735,6 +742,7 @@ body:has(.mask:not(.hide)) .toast{bottom:auto;top:calc(14px + env(safe-area-inse
   <button class="mi" id="mnMulti"></button>
   <button class="mi" id="mnCats"></button>
   <button class="mi" id="mnFix"></button>
+  <button class="mi" id="mnDup"></button>
   <button class="mi" id="mnPdf"></button>
   <button class="mi" id="mnCsv"></button>
   <button class="mi" id="mnPh"></button>
@@ -834,6 +842,14 @@ body:has(.mask:not(.hide)) .toast{bottom:auto;top:calc(14px + env(safe-area-inse
   <div class="help" id="fixH"></div>
   <div id="fixL" style="margin-top:10px"></div>
   <div class="mb"><button data-close>Huỷ</button><button class="p" id="fixGo">Áp dụng</button></div>
+</div></div>
+
+<div class="mask hide" id="dupM"><div class="sheet">
+  <h2><span>Kiểm tra khoản trùng, sai ngày</span><button data-close aria-label="Đóng"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h2>
+  <div class="help" id="dupH"></div>
+  <div id="dupL" style="margin-top:10px"></div>
+  <div class="msg" id="dupMsg"></div>
+  <div class="mb"><button data-close>Huỷ</button><button class="p" id="dupGo">Sửa</button></div>
 </div></div>
 
 <div class="mask hide" id="puM"><div class="sheet">
@@ -1064,7 +1080,7 @@ var AL = (function () {
 /*@@ js/app/00-dau.js @@*/
 (function () {
   'use strict';
-  var VER = '11/12/2026-a';
+  var VER = '11/12/2026-c';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -1575,7 +1591,7 @@ var AL = (function () {
     var im = $('hImg');
     if (P0 && im.dataset.id !== P0.p.id) { im.dataset.id = P0.p.id; im.classList.remove('ok'); phImg(im, P0.p.id, 1000); }
     if ($('hSetB')) $('hSetB').onclick = openBud;
-    $('hero').onclick = function (e) { if (e.target.closest('#hSetB') || Date.now() - phSw < 400) return; S.hide = !S.hide; renderHome(MY().filter(inPer)); };
+    $('hero').onclick = function (e) { if (e.target.closest('#hSetB') || Date.now() - phSw < 400) return; S.hide = !S.hide; document.body.classList.toggle('hidN', !!S.hide); renderHome(MY().filter(inPer)); };
     renderEvBanner();
     var rec = MY().concat(MYM()).filter(inPer).sort(function (a, b) { return b.d < a.d ? -1 : b.d > a.d ? 1 : (b.at || '').localeCompare(a.at || ''); }).slice(0, 6);
     $('recent').innerHTML = rec.length ? '<div class="lst">' + rec.map(function (r) { return liHtml(r, true); }).join('') + '</div>' :
@@ -1635,6 +1651,9 @@ var AL = (function () {
     if (P.cur) M.due.forEach(function (x) {
       if (P.day > x.d + 2 && out.length < 5) out.push({ i: 'bell', c: '#2e90fa', h: 'Tháng trước trả <b>' + esc(x.n) + '</b> ngày ' + x.d + ' (' + short(x.a) + '), tháng này chưa thấy ghi.' });
     });
+    // khoản ghi trùng / ngày đọc ngược (mọi tháng) → nút mở công cụ kiểm tra
+    if (!S._all) { var DS = dupScan(), nd = DS.groups.reduce(function (s, g) { return s + g.length - 1; }, 0) + DS.wrong.length;
+      if (nd) out.unshift({ i: 'alert', c: '#f79009', h: 'Có <b>' + nd + ' khoản</b> có thể ghi trùng hoặc sai ngày (ngày / tháng bị đọc ngược). <button data-dupchk>Kiểm tra</button>' }); }
     return out.slice(0, 5);
   }
 
@@ -1765,14 +1784,14 @@ var AL = (function () {
     // các tháng trước (tối đa 3 tháng có chi, xét lùi 6 tháng)
     var prevs = [];
     for (var k = 1; k <= 6 && prevs.length < 3; k++) { var pm = shiftYm(ym, -k), pr = monthRows(pm).filter(spend); if (pr.length) prevs.push({ ym: pm, rows: pr }); }
-    // khoản lặp lại hằng tháng theo lịch sử: có ở ≥ 2 tháng trước (hoặc tháng trước nếu mới dùng app 1 tháng), mỗi tháng đúng 1 lần, số tiền lệch ≤ 35 %
+    // khoản lặp lại hằng tháng theo lịch sử: có ở cả 3 tháng trước (ít lịch sử: 2 tháng), mỗi tháng đúng 1 lần, số tiền lệch ≤ 35 %
     var hist = {};
     prevs.forEach(function (p, i) {
       var seen = {};
       p.rows.forEach(function (r) { if (dayCat(r.c) || brandDay(r)) return; var q = dbKey(r); (seen[q] = seen[q] || []).push(r); });
       Object.keys(seen).forEach(function (q) { var h = hist[q] || (hist[q] = { m: 0, once: true, a: [], last: null, i: 9 }); h.m++; if (seen[q].length > 1) h.once = false; seen[q].forEach(function (r) { h.a.push(r.a); }); if (i < h.i) { h.i = i; h.last = seen[q][seen[q].length - 1]; } });
     });
-    var need = prevs.length >= 2 ? 2 : 1;
+    var need = prevs.length >= 3 ? 3 : 2; // phải lặp lại đủ 3 tháng gần nhất (mới dùng app 2 tháng: cả 2) – chuyển khoản lẻ cho người khác không bị coi là cố định
     function recur(q) { var h = hist[q]; if (!h || h.m < need || !h.once) return false; var m = med(h.a); return h.a.every(function (x) { return Math.abs(x - m) <= m * 0.35; }); }
     function kind(r) {
       if (FIX_CAT.test(norm(r.c)) || FIX_TXT.test(norm((r.n || '') + ' ' + (r.p || '')))) return 'fix';
@@ -1936,7 +1955,7 @@ var AL = (function () {
     if (b.dataset.pjadd) { openPj(b.dataset.pjadd); return; }
     openEd(null, { pre: { t: 'chi', c: S.cats.chi.find(function (c) { return isInv(c) && /du an/.test(norm(c)); }) || S.cats.chi.find(isInv) || '', j: b.dataset.pjnew } });
   }, true);
-  $('vRep').onclick = function (e) { var w = e.target.closest('[data-rw]'); if (w) { S.rw = w.dataset.rw; render(); return; } var b = e.target.closest('[data-c]'); if (!b) return; openRc(b.dataset.c, b.dataset.t || 'chi'); };
+  $('vRep').onclick = function (e) { if (e.target.closest('[data-dupchk]')) { openDup(); return; } var w = e.target.closest('[data-rw]'); if (w) { S.rw = w.dataset.rw; render(); return; } var b = e.target.closest('[data-c]'); if (!b) return; openRc(b.dataset.c, b.dataset.t || 'chi'); };
   // popup các khoản của một dự án (mọi kỳ, cả hai người)
   // vai trò của một khoản trong dự án (khoản vay nợ gắn dự án: vay / trả gốc)
   function pjRole(r) { return r.t === 'no' ? (r.v === 'vay' ? 'vay' : r.v === 'tra' ? 'tra' : r.v === 'cho' ? 'cp' : 'dt') : r.jr || guessJr(r.t, r.c, r.n); }
@@ -2245,7 +2264,7 @@ var AL = (function () {
   function hidBlock() { if (!S.hide) return false; toast('Đang che số. Chạm vào con số để hiện trước'); return true; }
   document.addEventListener('click', function (e) {
     if (!S.hide) return;
-    var t = e.target.closest('#noL [data-nok], .noc [data-nok], #nlL .li, #rcL .li, .pjg .pjk, [data-pjsee], [data-pjadd], #vRep .lg button[data-c]');
+    var t = e.target.closest('#noL [data-nok], .noc [data-nok], #nlL .li, #rcL .li, .pjg .pjk, [data-pjsee], [data-pjadd]');  // mục trong Báo cáo (.lg) KHÔNG chặn: bấm là mở chi tiết + hiện số (openRc)
     if (!t) return; e.stopPropagation(); e.preventDefault(); hidBlock();
   }, true);
   // máy chủ (Code.gs) cũ chưa biết cột Dự án / Vay nợ → lưu sẽ mất thông tin (vay bị ghi thành chi) → chặn và nhắc cập nhật
@@ -3260,7 +3279,7 @@ var AL = (function () {
       var want = String(g.muc || '').toLowerCase().replace(/\s*\/\s*/g, ' / ').trim(), c = '';
       list.forEach(function (x) { if (!c && x.toLowerCase() === want) c = x; });
       if (!c && want) { var tail = want.split(' / ').pop(); list.forEach(function (x) { if (!c && x.toLowerCase().split(' / ').pop() === tail) c = x; }); }
-      var d = isoOfAny(g.ngay);
+      var d = billDateFix(isoOfAny(g.ngay), today);
       if (d > today) { d = (+d.slice(0, 4) - 1) + d.slice(4); if (d > today) d = ''; }
       var w = t === 'ck' ? (/nop/i.test(g.loai) ? 'tm' : 'nh') : /mat|cash/i.test(g.nguon) ? 'tm' : 'nh'; // không phải tiền mặt → ngân hàng
       if (t === 'ck') c = w === 'tm' ? 'Nộp tiền vào ngân hàng' : 'Rút tiền mặt';
@@ -3337,7 +3356,8 @@ var AL = (function () {
     });
   }
   function monText(mon) { return (mon || []).map(function (m) { return '• ' + m.ten + (m.sl > 1 ? ' ×' + String(m.sl).replace('.', ',') : '') + (m.tien ? ': ' + fmt(m.tien) : ''); }).join('\n'); }
-  function findDup(r, extra) { return MY().concat(MYM(), extra || []).find(function (x) { return x !== r && x.t === r.t && x.a === r.a && x.d === r.d; }); }
+  // trùng: cùng ngày + số tiền, hoặc cùng nơi + số tiền lệch ≤ 3 ngày / ngày đảo ngược (sameTx)
+  function findDup(r, extra) { return MY().concat(MYM(), extra || []).find(function (x) { return x !== r && x.t === r.t && x.a === r.a && (x.d === r.d || sameTx(x, r)); }); }
   function readOne(q) {
     q.st = 'read'; q.msg = ''; q.t0 = Date.now(); q.phase = 'Đang thu nhỏ ảnh…'; renderQueue();
     return shrink(q.file).then(function (img) {
@@ -3489,6 +3509,7 @@ var AL = (function () {
     mi('mnMode', 'stock', '#0ba5ec', 'Đọc kỹ hơn <small style="display:block;color:var(--mut);font-size:12px">Chậm hơn, dùng khi bill mờ, dài</small>', '<span class="sw' + (readMode() === 'accurate' ? ' on' : '') + '" id="mnModeS"></span>');
     mi('mnCats', 'tag', '#ee46bc', 'Danh mục thu chi');
     mi('mnFix', 'magic', '#7a5af8', 'Xếp lại mục theo tên quán');
+    mi('mnDup', 'alert', '#f79009', 'Kiểm tra khoản trùng, sai ngày');
     mi('mnPdf', 'pdf', '#e5484d', 'Đọc hoá đơn từ tệp PDF');
     mi('mnCsv', 'dl', '#12a150', 'Xuất CSV kỳ đang xem');
     mi('mnPh', 'photo', '#f04438', 'Ảnh gia đình', '<span class="r">' + (S.photos.length ? S.photos.length + ' ảnh' : 'chưa có') + '</span>');
@@ -3552,6 +3573,128 @@ var AL = (function () {
     show('pwM'); setTimeout(function () { $('pw1').focus(); }, 80); }
   $('mnPw').onclick = function () { openPw(false); };
 /*@@/ js/app/18-cai-dat.js @@*/
+/*@@ js/app/18b-trung.js @@*/
+  /* ---------- ngày đọc ngược & khoản ghi trùng ---------- */
+  // Máy POS in ngày kiểu Mỹ MM/DD/YYYY ("12/11/2026" = 11/12/2026) → đọc kiểu Việt ra 12/11, lệch cả tháng, khoản nằm sang tháng khác.
+  function swapD(iso) { var m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})$/); return !m || +m[3] > 12 || m[2] === m[3] ? '' : m[1] + '-' + m[3] + '-' + m[2]; }
+  function dDiff(a, b) { return Math.round((Date.parse(a + 'T00:00:00Z') - Date.parse(b + 'T00:00:00Z')) / 864e5); } // a − b (ngày)
+  // ngày đọc từ bill: xa hơn 20 ngày (hoặc tương lai) mà đảo ngày ↔ tháng ra ngày trong 20 ngày gần đây → lấy ngày đảo
+  function billDateFix(iso, ref) {
+    if (!iso) return iso; ref = ref || todayVN();
+    var k = dDiff(ref, iso); if (k >= -1 && k <= 20) return iso;
+    var s = swapD(iso), k2 = s ? dDiff(ref, s) : -1;
+    return k2 >= 0 && k2 <= 20 ? s : iso;
+  }
+  function atIso(at) { var m = String(at || '').match(/^(\d{2})\/(\d{2})\/(\d{4})/); return m ? m[3] + '-' + m[2] + '-' + m[1] : ''; }
+  // khoản đã ghi từ bill mà ngày có vẻ bị đọc ngược (so với lúc ghi) → ngày đúng, không thì ''
+  function wrongDate(r) {
+    if (r.s !== 'bill' || r.t === 'no' || r.t === 'ck') return '';
+    var at = atIso(r.at); if (!at) return '';
+    var f = billDateFix(r.d, at); return f !== r.d ? f : '';
+  }
+  function dupPlace(r) { var t = r.p || '', b = brandOf(t); return b && !GENB.test(b.n) ? 'b:' + b.n : t ? 'p:' + normB(t).replace(/\s+/g, '') : ''; } // "KidsPlaza" = "Kids Plaza"
+  // có thể trùng (dùng khi đọc bill): cùng loại, cùng số tiền, ngày lệch ≤ 3 (sau khi sửa ngày đọc ngược), cùng nơi (hoặc một bên không ghi nơi)
+  function sameTx(a, b) {
+    if (a === b || a.t !== b.t || a.a !== b.a || a.a < 10000) return false;
+    var da = billDateFix(wrongDate(a) || a.d, atIso(a.at) || todayVN()), db = billDateFix(wrongDate(b) || b.d, atIso(b.at) || todayVN());
+    if (Math.abs(dDiff(da, db)) > 3) return false;
+    var pa = dupPlace(a), pb = dupPlace(b);
+    return !pa || !pb || pa === pb;
+  }
+  // các nhóm khoản có thể trùng + các khoản có thể sai ngày (của người đang dùng).
+  // Nhanh với sổ lớn: chia theo (loại, số tiền), trong mỗi nhóm xếp theo ngày (đã sửa ngày đọc ngược) và chỉ so các khoản cách ≤ 3 ngày.
+  var DSC = { k: '', v: null };
+  function dupScan() {
+    var L = MY().filter(function (r) { return !r._tmp && (r.t === 'chi' || r.t === 'thu') && r.a >= 10000; });
+    var sig = L.length; L.forEach(function (r, i) { sig = (sig + r.a * (i % 7 + 1) + r.d.charCodeAt(9) + (r.p || '').length) % 2147483647; });
+    var key = S.me + '|' + sig + '|' + todayVN(); if (DSC.k === key) return DSC.v;
+    var byA = {}; L.forEach(function (r) { (byA[r.t + r.a] = byA[r.t + r.a] || []).push(r); });
+    var par = {}, find = function (x) { while (par[x] !== x) x = par[x] = par[par[x]]; return x; };
+    var join = function (a, b) { a = find(a); b = find(b); if (a !== b) par[b] = a; };
+    var wr = {};
+    Object.keys(byA).forEach(function (k) {
+      var arr = byA[k]; if (arr.length < 2) return;
+      var it = arr.map(function (r) { par[r.id] = r.id; var w = wrongDate(r); if (w) wr[r.id] = w; return { r: r, d: w || r.d, p: dupPlace(r) }; }).sort(function (a, b) { return a.d < b.d ? -1 : a.d > b.d ? 1 : 0; });
+      var ok = function (x, y) { return !x.p || !y.p || x.p === y.p; }; // khác quán (cả hai có ghi nơi) → không phải trùng
+      it.forEach(function (x, i) {
+        for (var j = i + 1; j < it.length && dDiff(it[j].d, x.d) <= 3; j++) if (ok(x, it[j])) join(x.r.id, it[j].r.id);
+      });
+    });
+    var G = {}; L.forEach(function (r) { if (par[r.id] === undefined) return; var g = find(r.id); (G[g] = G[g] || []).push(r); });
+    var groups = Object.keys(G).map(function (k) { return G[k]; }).filter(function (g) { return g.length > 1; }), inG = {};
+    groups.forEach(function (g) { g.forEach(function (x) { inG[x.id] = 1; }); });
+    // giữ khoản đầy đủ nhất: có chi tiết món > từ bill > ghi trước
+    groups.forEach(function (g) { g.sort(function (a, b) { return (b.x ? 1 : 0) - (a.x ? 1 : 0) || (b.s === 'bill' ? 1 : 0) - (a.s === 'bill' ? 1 : 0) || String(atIso(a.at) + a.at).localeCompare(atIso(b.at) + b.at); }); });
+    groups.sort(function (a, b) { return a[0].d < b[0].d ? 1 : -1; });
+    var wrong = L.filter(function (r) { return !inG[r.id] && (wr[r.id] || wrongDate(r)); });
+    DSC.k = key; DSC.v = { groups: groups, wrong: wrong };
+    return DSC.v;
+  }
+  // ngày đúng cho khoản được giữ trong một nhóm: ngày đã sửa của nó, hoặc ngày gần nhất (không sai) trong nhóm nếu ngày của nó bị đọc ngược
+  function keepDate(g, keep) {
+    var f = wrongDate(keep); if (f) return f;
+    var ok = g.filter(function (x) { return x !== keep && !wrongDate(x) && x.d !== keep.d && swapD(x.d) === keep.d; })[0];
+    return ok ? ok.d : '';
+  }
+  var DUP = null;
+  function openDup() {
+    hide('menuM'); DUP = dupScan(); paintDup(); show('dupM');
+  }
+  function dupLine(r, extra) { return '<span><b>' + esc(niceN(r)) + ' <span style="font-weight:600">' + (r.t === 'thu' ? '+' : '−') + fmt(r.a) + '</span></b><small>' + dmy(r.d) + (r.p ? ', ' + esc(niceP(r.p)) : '') + (r.x ? ', có chi tiết món' : '') + (r.at ? ' · ghi lúc ' + esc(r.at) : '') + '</small>' + (extra || '') + '</span>'; }
+  function paintDup() {
+    var G = DUP.groups, W = DUP.wrong, h = '';
+    $('dupH').textContent = G.length || W.length ? 'Tìm thấy ' + (G.length ? G.length + ' nhóm có thể ghi trùng (cùng số tiền, cùng nơi, ngày gần nhau)' : '') + (G.length && W.length ? ' và ' : '') + (W.length ? W.length + ' khoản có thể bị đọc ngược ngày / tháng' : '') + '. Kiểm tra rồi bấm "Sửa".'
+      : 'Không thấy khoản nào ghi trùng hay sai ngày.';
+    G.forEach(function (g, gi) {
+      h += '<div class="dupg" data-g="' + gi + '"><div class="duph">Nhóm ' + (gi + 1) + ': ' + g.length + ' khoản giống nhau</div>';
+      g.forEach(function (r, i) {
+        var kd = i === 0 ? keepDate(g, r) : '';
+        h += '<label class="fx"><input type="radio" name="dk' + gi + '" value="' + i + '"' + (i === 0 ? ' checked' : '') + '>' + dupLine(r, '<small class="dupk">' + (i === 0 ? 'Giữ khoản này' + (kd ? ', sửa ngày thành <b>' + dmy(kd) + '</b>' : '') : 'Xoá') + '</small>') + '</label>';
+      });
+      h += '<label class="fx dupn"><input type="radio" name="dk' + gi + '" value="-1"><span><b>Không phải trùng – giữ cả ' + g.length + ' khoản</b></span></label></div>';
+    });
+    if (W.length) h += '<div class="dupg"><div class="duph">Có thể bị đọc ngược ngày / tháng</div>' + W.map(function (r, i) {
+      return '<label class="fx"><input type="checkbox" checked data-w="' + i + '">' + dupLine(r, '<small class="dupk">Sửa ngày ' + dmy(r.d) + ' → <b>' + dmy(wrongDate(r)) + '</b></small>') + '</label>';
+    }).join('') + '</div>';
+    $('dupL').innerHTML = h;
+    $('dupGo').classList.toggle('hide', !G.length && !W.length);
+  }
+  $('dupL').addEventListener('change', function (e) { // đổi khoản được giữ → cập nhật chữ Giữ / Xoá
+    var w = e.target.closest('[data-g]'); if (!w || e.target.type !== 'radio') return;
+    var g = DUP.groups[+w.dataset.g], k = +e.target.value;
+    w.querySelectorAll('.fx:not(.dupn) .dupk').forEach(function (s, i) {
+      var kd = i === k ? keepDate(g, g[i]) : '';
+      s.innerHTML = k < 0 ? 'Giữ' : i === k ? 'Giữ khoản này' + (kd ? ', sửa ngày thành <b>' + dmy(kd) + '</b>' : '') : 'Xoá';
+    });
+  });
+  $('dupGo').onclick = function () {
+    var del = [], upd = [];
+    DUP.groups.forEach(function (g, gi) {
+      var c = $('dupL').querySelector('input[name="dk' + gi + '"]:checked'), k = c ? +c.value : -1; if (k < 0) return;
+      g.forEach(function (r, i) { if (i !== k) del.push(r); });
+      var kd = keepDate(g, g[k]); if (kd) upd.push([g[k], kd]);
+    });
+    $('dupL').querySelectorAll('input[data-w]:checked').forEach(function (c) { var r = DUP.wrong[+c.dataset.w]; upd.push([r, wrongDate(r)]); });
+    if (!del.length && !upd.length) { hide('dupM'); return; }
+    if (srvBlock($('dupMsg'))) return;
+    hide('dupM');
+    var olds = upd.map(function (u) { return u[0].d; });
+    upd.forEach(function (u) { u[0].d = u[1]; });
+    del.forEach(function (r) { var i = S.rows.indexOf(r); if (i >= 0) S.rows.splice(i, 1); });
+    render();
+    var p1 = upd.length ? callScript({ action: 'updMany', rows: upd.map(function (u) { return clean(u[0]); }) }) : Promise.resolve({ ok: true });
+    var p2 = del.length ? callScript({ action: 'del', ids: del.map(function (r) { return r.id; }) }) : Promise.resolve({ ok: true });
+    Promise.all([p1, p2]).then(function (j) {
+      if (!j[0] || !j[0].ok || !j[1] || !j[1].ok) throw new Error((j[0] && j[0].error) || (j[1] && j[1].error) || 'Không lưu được');
+      saveCfg(); toast((del.length ? 'Đã xoá ' + del.length + ' khoản trùng' : '') + (del.length && upd.length ? ', ' : '') + (upd.length ? 'đã sửa ngày ' + upd.length + ' khoản' : ''));
+    }).catch(function (e) {
+      upd.forEach(function (u, i) { u[0].d = olds[i]; }); del.forEach(function (r) { if (S.rows.indexOf(r) < 0) S.rows.push(r); });
+      render(); toast('Chưa sửa được: ' + netErr(e) + '. Mở lại "Kiểm tra khoản trùng" để xem.');
+    });
+  };
+  window.__dupScan = function () { var D = dupScan(); return { groups: D.groups.map(function (g) { return g.map(function (r) { return r.id; }); }), wrong: D.wrong.map(function (r) { return [r.id, wrongDate(r)]; }) }; }; // cho kiểm thử
+  $('mnDup').onclick = openDup;
+/*@@/ js/app/18b-trung.js @@*/
 /*@@ js/app/19-nguoi-dung.js @@*/
   /* ---------- chuyển qua lại giữa hai người trên cùng máy ---------- */
   var whoK = '';
