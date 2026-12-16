@@ -371,6 +371,17 @@ select.in2{appearance:auto}
 .dupk{margin-top:2px;color:var(--ink2)!important}
 .dupk b{display:inline;font-size:inherit;color:var(--pri)}
 .dupn b{font-weight:500;color:var(--mut);font-size:13.5px}
+/* Đếm ngược (đầu trang Lịch) */
+#cdBox{margin-bottom:12px}
+.cdw{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:10px}
+.cdc{display:grid;grid-template-columns:auto 1fr;grid-template-rows:auto auto auto;column-gap:12px;align-items:end;text-align:left;border:0;border-radius:20px;padding:14px 18px;background:linear-gradient(135deg,#c2185b,#e5484d);color:#fff;font:inherit;box-shadow:var(--sh);cursor:pointer}
+.cdc .cdn{grid-row:1/3;font-size:clamp(40px,11vw,56px);font-weight:800;line-height:1;letter-spacing:-.02em}
+.cdc .cdu{font-size:13px;opacity:.85;align-self:end}
+.cdc .cdt{font-size:17px;font-weight:700;align-self:start}
+.cdc small{grid-column:1/-1;font-size:13px;opacity:.9;margin-top:6px}
+.cdh{font-size:12.5px;color:var(--mut);margin:8px 4px 0}
+.cdAdd{display:flex;align-items:center;gap:10px;width:100%;border:1px dashed var(--line);background:var(--card);border-radius:16px;padding:12px 16px;font:inherit;font-size:14px;color:var(--ink);cursor:pointer;text-align:left}
+.cdAdd svg.i{width:20px;height:20px;color:#c2185b;flex:none}
 /*@@/ css/3-lich-van-nien.css @@*/
 /*@@ css/4-man-nhap.css @@*/
 /* ================= màn hình nhập ================= */
@@ -670,6 +681,7 @@ body:has(.mask:not(.hide)) .toast{bottom:auto;top:calc(14px + env(safe-area-inse
   <section id="vRep" class="hide"></section>
 
   <section id="vCal" class="hide">
+    <div id="cdBox"></div>
     <div id="lcal"></div>
     <div id="dayInfo"></div>
     <h2 class="sec"><button class="fold" id="evFold" aria-expanded="true">Ngày &amp; sự kiện trong năm<svg class="i" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></svg></button><button id="evAdd">+ Thêm</button></h2>
@@ -830,6 +842,7 @@ body:has(.mask:not(.hide)) .toast{bottom:auto;top:calc(14px + env(safe-area-inse
   <input class="in2 hide" id="evY" inputmode="numeric" maxlength="4">
   <label class="fl">Nhắc trên trang Wallet trước</label>
   <div class="dq" id="evR"><button data-r="0">Không nhắc</button><button data-r="1">1 ngày</button><button data-r="3">3 ngày</button><button data-r="7">1 tuần</button><button data-r="14">2 tuần</button></div>
+  <div class="r" id="evCd" role="switch" aria-checked="false" tabindex="0" style="margin-top:12px;cursor:pointer"><span><b>Đếm ngược mỗi ngày</b><small>Hiện số ngày còn lại ở đầu trang Lịch; bật "Nhắc trên điện thoại" thì mỗi sáng 8:00 điện thoại báo "Còn N ngày".</small></span><span class="sw" style="flex:none"></span></div>
   <label class="fl" for="evNote">Ghi chú</label>
   <input class="in2" id="evNote" autocomplete="off">
   <div class="note" id="evPrev"></div>
@@ -1080,7 +1093,7 @@ var AL = (function () {
 /*@@ js/app/00-dau.js @@*/
 (function () {
   'use strict';
-  var VER = '11/12/2026-g';
+  var VER = '16/12/2026-b';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -1121,6 +1134,7 @@ var AL = (function () {
     receipt: '<path d="M6 3h12v18l-2-1.4-2 1.4-2-1.4-2 1.4-2-1.4L6 21z"/><path d="M9.5 8h5M9.5 12h5"/>',
     pdf: '<path d="M14 3H6v18h12V7z"/><path d="M14 3v4h4"/>',
     x: '<path d="M6 6l12 12M18 6 6 18"/>',
+    plus: '<path d="M12 5v14M5 12h14"/>',
     check: '<path d="m5 12 5 5L20 7"/>',
     swap: '<path d="M4 8h14l-4-4M20 16H6l4 4"/>',
     photo: '<rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="2"/><path d="m21 16-5-5-9 9"/>',
@@ -2165,7 +2179,7 @@ var AL = (function () {
     var d = S.cd, P = pa(d), L = lunarOf(d), I = AL.info(P[0], P[1], P[2]), evs = evsOn(d);
     var hl = [HOL_S[P[0] + '-' + P[1]], !L[3] && HOL_L[L[0] + '-' + L[1]], L[0] === 1 && !HOL_L[L[0] + '-' + L[1]] ? 'Mùng 1 đầu tháng' : '', L[0] === 15 && !HOL_L[L[0] + '-' + L[1]] ? 'Ngày rằm' : ''].filter(Boolean);
     var x = '<div class="dinfo"><div class="top2"><div class="big"><b>' + P[0] + '</b><span>Tháng ' + P[1] + '</span></div><div><h3>' + wdFull(d) + ', ' + dmy(d) + '</h3>' +
-      '<div class="lun">Ngày ' + L[0] + ' tháng ' + (LMN[L[1]] || L[1]) + (L[3] ? ' nhuận' : '') + ' năm ' + AL.yearName(L[2]) + '</div>' +
+      '<div class="lun">Ngày ' + L[0] + ' tháng ' + L[1] + (L[1] === 1 ? ' (Giêng)' : L[1] === 12 ? ' (Chạp)' : '') + (L[3] ? ' nhuận' : '') + ' âm lịch, năm ' + AL.yearName(L[2]) + '</div>' +
       (d !== t ? '<small style="color:var(--mut)">' + (d > t ? 'Còn ' + dayDiff(t, d) + ' ngày nữa' : dayDiff(d, t) + ' ngày trước') + '</small>' : '<small style="color:var(--mut)">Hôm nay</small>') + '</div></div>' +
       '<div class="tags"><span>Ngày <b>' + I.canChiNgay + '</b></span><span>Tháng <b>' + I.canChiThang + '</b></span><span>Năm <b>' + I.canChiNam + '</b></span><span>Tiết <b>' + I.tietKhi + '</b></span></div>' +
       '<div class="gio"><b>Giờ hoàng đạo:</b> ' + I.gioHD.join(', ') + '</div>';
@@ -2175,6 +2189,7 @@ var AL = (function () {
     }
     x += '<button class="add" id="evAddDay" aria-label="Đặt ngày ' + L[0] + '/' + L[1] + ' âm">Đặt ngày</button></div>';
     $('dayInfo').innerHTML = x;
+    renderCd();
     $('calSync').innerHTML = '<div class="r" id="calTg">' + tile('bell', '#e5484d') + '<span><b>Nhắc trên điện thoại</b><small>' +
       (S.calOn ? 'Đang nhắc qua Google Calendar (lịch "Ngày & sự kiện – Thu chi gia đình"). Năm nào cũng có: máy chủ tự gia hạn hằng tháng. Điện thoại tự báo, không cần mở app.' : 'Bật để app tự tạo nhắc các ngày này trong Google Calendar, điện thoại tự báo dù không mở app.') +
       '</small></span><span class="sw' + (S.calOn ? ' on' : '') + '" style="flex:none"></span></div>' +
@@ -2246,7 +2261,7 @@ var AL = (function () {
 
   var ev = null;
   function openEv(e, pre) {
-    ev = Object.assign({ id: '', n: '', k: 'khac', cal: 'am', d: 1, m: 1, y: 0, r: 7, note: '' }, e || {}, pre || {});
+    ev = Object.assign({ id: '', n: '', k: 'khac', cal: 'am', d: 1, m: 1, y: 0, r: 7, note: '', cd: 0 }, e || {}, pre || {});
     ev._new = !e;
     $('evT').textContent = e ? 'Sửa ngày' : 'Thêm ngày';
     $('evN').value = ev.n; $('evY').value = ev.y || ''; $('evNote').value = ev.note;
@@ -2257,11 +2272,12 @@ var AL = (function () {
     document.querySelectorAll('#evK button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === ev.k); });
     document.querySelectorAll('#evCal button').forEach(function (b) { b.classList.toggle('on', b.dataset.v === ev.cal); });
     document.querySelectorAll('#evR button').forEach(function (b) { b.classList.toggle('on', +b.dataset.r === ev.r); });
+    $('evCd').querySelector('.sw').classList.toggle('on', !!ev.cd); $('evCd').setAttribute('aria-checked', String(!!ev.cd));
     var maxD = ev.cal === 'am' ? 30 : 31, h = '';
     if (ev.d > maxD) ev.d = maxD;
     for (var i = 1; i <= maxD; i++) h += '<option value="' + i + '"' + (i === ev.d ? ' selected' : '') + '>' + (ev.cal === 'am' && i <= 10 ? 'Mùng ' + i : i) + '</option>';
     $('evD').innerHTML = h; h = '';
-    for (i = 1; i <= 12; i++) h += '<option value="' + i + '"' + (i === ev.m ? ' selected' : '') + '>Tháng ' + i + (ev.cal === 'am' ? ' (' + LMN[i] + ')' : '') + '</option>';
+    for (i = 1; i <= 12; i++) h += '<option value="' + i + '"' + (i === ev.m ? ' selected' : '') + '>Tháng ' + i + (ev.cal === 'am' && (i === 1 || i === 12) ? ' (' + LMN[i] + ')' : '') + '</option>';
     $('evMo').innerHTML = h;
     $('evYL').textContent = ev.k === 'gio' ? 'Năm (không bắt buộc)' : ev.k === 'sn' ? 'Năm sinh (không bắt buộc, để tính tuổi)' : 'Năm bắt đầu (không bắt buộc)';
     ev.y = +$('evY').value || 0;
@@ -2272,13 +2288,18 @@ var AL = (function () {
   $('evK').onclick = function (e) { var b = e.target.closest('button'); if (!b) return; ev.k = b.dataset.v; paintEv(); };
   $('evCal').onclick = function (e) { var b = e.target.closest('button'); if (!b) return; ev.cal = b.dataset.v; paintEv(); };
   $('evR').onclick = function (e) { var b = e.target.closest('button'); if (!b) return; ev.r = +b.dataset.r; paintEv(); };
+  $('evCd').onclick = function () { ev.cd = ev.cd ? 0 : 1; paintEv(); };
+  $('evCd').onkeydown = function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); this.onclick(); } };
   $('evD').onchange = function () { ev.d = +this.value; paintEv(); };
   $('evMo').onchange = function () { ev.m = +this.value; paintEv(); };
   $('evY').oninput = function () { this.value = this.value.replace(/\D/g, '').slice(0, 4); paintEv(); };
   $('evSave').onclick = function () {
     ev.n = $('evN').value.trim(); ev.note = $('evNote').value.trim(); ev.y = +$('evY').value || 0;
     if (!ev.n) { toast('Nhập tên, ví dụ: Sinh nhật mẹ'); $('evN').focus(); return; }
-    var data = { id: ev.id || newId(), n: ev.n, k: ev.k, cal: ev.cal, d: ev.d, m: ev.m, y: ev.y, r: ev.r, note: ev.note };
+    var data = { id: ev.id || newId(), n: ev.n, k: ev.k, cal: ev.cal, d: ev.d, m: ev.m, y: ev.y, r: ev.r, note: ev.note, cd: ev.cd ? 1 : 0 };
+    saveEv(data);
+  };
+  function saveEv(data) {
     var old = S.events.slice(), i = S.events.findIndex(function (x) { return x.id === data.id; });
     if (i >= 0) S.events[i] = data; else S.events.push(data);
     hide('evM'); render();
@@ -2286,8 +2307,31 @@ var AL = (function () {
       if (!j || !j.ok) throw new Error((j && j.error) || 'Máy chủ còn Code.gs cũ – dán Code.gs mới rồi triển khai lại');
       S.events = j.events; saveCfg(); render();
       if (j.calErr) toast('Đã lưu ' + data.n + ' nhưng chưa tạo được nhắc: ' + j.calErr, null, null, 10000);
-      else toast('Đã lưu ' + data.n + (S.calOn ? ', đã đặt nhắc trong Google Calendar' : ''));
+      else toast('Đã lưu ' + data.n + (S.calOn ? (data.cd ? ', mỗi sáng 8:00 điện thoại báo số ngày còn lại' : ', đã đặt nhắc trong Google Calendar') : ''));
     }).catch(function (e) { S.events = old; render(); toast('Chưa lưu được: ' + netErr(e)); });
+  }
+  // ĐẾM NGƯỢC (đầu trang Lịch): các ngày bật "Đếm ngược mỗi ngày"; chưa có thì gợi ý một chạm đếm ngược đến Tết
+  function cdName(e, o) { return e.cal === 'am' && e.d === 1 && e.m === 1 && /^tết/i.test(e.n) ? 'Tết ' + AL.yearName(o.yr) : e.n; }
+  function renderCd() {
+    var L = S.events.filter(function (e) { return e.cd; }).map(function (e) { return { e: e, o: nextOcc(e) }; }).filter(function (x) { return x.o; })
+      .sort(function (a, b) { return a.o.days - b.o.days; });
+    if (!L.length) {
+      var tet = nextOcc({ cal: 'am', d: 1, m: 1 });
+      $('cdBox').innerHTML = tet ? '<button class="cdAdd" id="cdTet">' + ic('plus') + '<span>Đếm ngược đến <b>Tết ' + esc(AL.yearName(tet.yr)) + '</b>: còn ' + tet.days + ' ngày</span></button>' : '';
+      return;
+    }
+    $('cdBox').innerHTML = '<div class="cdw">' + L.map(function (x) {
+      var o = x.o, l = lunarOf(o.iso);
+      return '<button class="cdc" data-ev="' + esc(x.e.id) + '"><span class="cdn">' + (o.days === 0 ? 'Hôm nay' : o.days) + '</span>' + (o.days ? '<span class="cdu">ngày nữa</span>' : '') +
+        '<span class="cdt">' + esc(cdName(x.e, o)) + '</span><small>' + wdFull(o.iso) + ', ' + dmy(o.iso) + (x.e.cal === 'am' ? ' (' + l[0] + '/' + l[1] + ' âm)' : '') + '</small></button>';
+    }).join('') + '</div>' + (S.calOn ? '' : '<div class="cdh">Muốn điện thoại báo mỗi sáng: bật <b>Nhắc trên điện thoại</b> ở mục Ngày &amp; sự kiện bên dưới.</div>');
+  }
+  $('cdBox').onclick = function (e) {
+    if (e.target.closest('#cdTet')) {
+      var ex = S.events.find(function (x) { return x.cal === 'am' && x.d === 1 && x.m === 1; });
+      return saveEv(ex ? Object.assign({}, ex, { cd: 1 }) : { id: newId(), n: 'Tết Nguyên đán', k: 'khac', cal: 'am', d: 1, m: 1, y: 0, r: 7, note: '', cd: 1 });
+    }
+    var b = e.target.closest('[data-ev]'); if (b) { var ev0 = S.events.find(function (x) { return x.id === b.dataset.ev; }); if (ev0) openEv(ev0); }
   };
   $('evDel').onclick = function () {
     var id = ev.id, old = S.events.slice(), name = ev.n;

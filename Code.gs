@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
  */
 
-var VER = '11/12/2026-g'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '16/12/2026-b'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -444,6 +444,7 @@ function calSync_(ev, del) {
     if (!del && P.getProperty('calOn') === '1') evOccs_(ev, CAL_YEARS).forEach(function (o) { ids.push(calMake_(cal, ev, o)); });
     if (ids.length) map[ev.id] = ids; else delete map[ev.id];
     P.setProperty('evCal', JSON.stringify(map));
+    cdSync_(ev, del || !ev.cd || P.getProperty('calOn') !== '1');
     return '';
   } catch (e) {
     return /permission|quyền|authoriz/i.test(e.message) ? 'Máy chủ chưa có quyền Google Calendar – mở Apps Script, chạy hàm capQuyen một lần' : e.message;
@@ -459,7 +460,38 @@ function calMake_(cal, ev, o) {
   return { i: e.getId(), d: o.iso };
 }
 
-// Tự gia hạn: chạy hằng tháng (trigger), luôn giữ đủ 5 lần sắp tới cho mọi ngày giỗ → năm nào cũng có nhắc
+// Đếm ngược mỗi ngày: mỗi sáng 8:00 một thông báo "Còn N ngày đến …" (giữ sẵn 30 ngày tới, máy chủ tự thêm mỗi ngày)
+var CD_DAYS = 30;
+function cdName_(ev, o) { return ev.cal === 'am' && ev.d === 1 && ev.m === 1 && /^tết/i.test(ev.n) ? 'Tết ' + AL.yearName(o.yr) : ev.n; }
+function cdSync_(ev, off) {
+  var P = props_(), map = {}; try { map = JSON.parse(P.getProperty('evCd') || '{}'); } catch (e) {}
+  var have = map[ev.id] || [];
+  if (off && !have.length) return 0;
+  var cal = evCal_(), t = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd'), n = 0;
+  var o = off ? null : evOccs_(ev, 1)[0], keep = [];
+  have.forEach(function (x) {
+    if (x.d < t) return; // đã qua: để trong lịch, thôi theo dõi
+    if (!o || x.o !== o.iso || x.n !== cdName_(ev, o)) { try { var e = cal.getEventById(x.i); if (e) e.deleteEvent(); } catch (er) {} return; }
+    keep.push(x);
+  });
+  if (o) {
+    var days = keep.map(function (x) { return x.d; }), last = addDaysIso_(t, CD_DAYS);
+    for (var d = t; d < o.iso && d <= last; d = addDaysIso_(d, 1)) {
+      if (days.indexOf(d) >= 0) continue;
+      var left = isoDiff_(d, o.iso), p = d.split('-'), st = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 1, 0)), nm = cdName_(ev, o);
+      var e2 = cal.createEvent('Còn ' + left + ' ngày đến ' + nm, st, new Date(st.getTime() + 15 * 60000), { description: nm + ': ' + o.iso.split('-').reverse().join('/') + '\n(Đếm ngược từ app Thu chi gia đình)' });
+      e2.removeAllReminders(); e2.addPopupReminder(0);
+      keep.push({ i: e2.getId(), d: d, o: o.iso, n: nm }); n++;
+    }
+  }
+  if (keep.length) map[ev.id] = keep; else delete map[ev.id];
+  P.setProperty('evCd', JSON.stringify(map));
+  return n;
+}
+function addDaysIso_(iso, k) { var p = iso.split('-'), x = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + k)); return x.getUTCFullYear() + '-' + pad2_(x.getUTCMonth() + 1) + '-' + pad2_(x.getUTCDate()); }
+function isoDiff_(a, b) { var A = a.split('-'), B = b.split('-'); return Math.round((Date.UTC(+B[0], +B[1] - 1, +B[2]) - Date.UTC(+A[0], +A[1] - 1, +A[2])) / 864e5); }
+
+// Tự gia hạn: chạy hằng ngày (trigger), luôn giữ đủ 5 lần sắp tới cho mọi ngày giỗ → năm nào cũng có nhắc
 function lichTuDong() {
   var P = props_();
   if (P.getProperty('calOn') !== '1') return 0;
@@ -471,11 +503,12 @@ function lichTuDong() {
     map[ev.id] = have; // lần đã qua để lại trong lịch, chỉ bỏ khỏi danh sách theo dõi
   });
   P.setProperty('evCal', JSON.stringify(map));
+  events_().forEach(function (ev) { n += cdSync_(ev, !ev.cd); });
   return n;
 }
 function calTrigger_(on) {
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'lichTuDong') ScriptApp.deleteTrigger(t); });
-  if (on) ScriptApp.newTrigger('lichTuDong').timeBased().onMonthDay(1).atHour(3).create();
+  if (on) ScriptApp.newTrigger('lichTuDong').timeBased().everyDays(1).atHour(3).create(); // hằng ngày: thêm thông báo đếm ngược, gia hạn nhắc
 }
 
 function calOn_(on) {
@@ -505,14 +538,17 @@ function evSave_(e) {
     cal: e.cal === 'duong' ? 'duong' : 'am', d: d, m: m,
     y: +e.y >= 1900 && +e.y <= 2100 ? Math.round(+e.y) : 0,
     r: Math.max(0, Math.min(60, Math.round(+e.r || 0))),
-    note: String(e.note || '').slice(0, 200)
+    note: String(e.note || '').slice(0, 200),
+    cd: e.cd ? 1 : 0 // đếm ngược mỗi ngày (thông báo "còn N ngày" trên điện thoại)
   };
   var list = events_(), i = -1;
   for (var j = 0; j < list.length; j++) if (list[j].id === ev.id) i = j;
   if (i >= 0) list[i] = ev; else list.push(ev);
   if (list.length > 200) return { ok: false, error: 'Tối đa 200 sự kiện' };
   props_().setProperty('events', JSON.stringify(list));
-  return { ok: true, ev: ev, events: list, calErr: calSync_(ev) };
+  var ce = calSync_(ev);
+  if (!ce && ev.cd && props_().getProperty('calOn') === '1') { try { calTrigger_(true); } catch (er) {} } // bản cũ hẹn giờ hằng tháng → đổi sang hằng ngày
+  return { ok: true, ev: ev, events: list, calErr: ce };
 }
 
 function evDel_(id) {
