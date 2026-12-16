@@ -382,6 +382,11 @@ select.in2{appearance:auto}
 .cdh{font-size:12.5px;color:var(--mut);margin:8px 4px 0}
 .cdAdd{display:flex;align-items:center;gap:10px;width:100%;border:1px dashed var(--line);background:var(--card);border-radius:16px;padding:12px 16px;font:inherit;font-size:14px;color:var(--ink);cursor:pointer;text-align:left}
 .cdAdd svg.i{width:20px;height:20px;color:#c2185b;flex:none}
+#evCd{display:flex;gap:14px;align-items:center;padding:12px 14px;border-radius:14px;background:var(--bg)}
+#evCd>span:first-child{flex:1;min-width:0}
+#evCd b{display:block;font-size:15px}
+#evCd small{display:block;color:var(--mut);font-size:13px;line-height:1.4;margin-top:3px}
+#evCd .sw{display:block}
 /*@@/ css/3-lich-van-nien.css @@*/
 /*@@ css/4-man-nhap.css @@*/
 /* ================= màn hình nhập ================= */
@@ -599,7 +604,7 @@ select.in2{appearance:auto}
 .mi .tile{width:38px;height:38px;border-radius:12px;--c:var(--ink2)}
 .mi .tile svg.i{width:19px;height:19px}
 .mi .r{margin-left:auto;color:var(--mut);font-size:13px;font-weight:500}
-.sw{width:46px;height:28px;border-radius:14px;background:var(--line);position:relative;margin-left:auto;flex:none;transition:.15s}
+.sw{display:inline-block;width:46px;height:28px;border-radius:14px;background:var(--line);position:relative;margin-left:auto;flex:none;transition:.15s}
 .sw:after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:.15s;box-shadow:0 1px 3px rgba(0,0,0,.25)}
 .sw.on{background:var(--pri)} .sw.on:after{left:21px}
 .pal{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
@@ -1093,7 +1098,7 @@ var AL = (function () {
 /*@@ js/app/00-dau.js @@*/
 (function () {
   'use strict';
-  var VER = '16/12/2026-b';
+  var VER = '16/12/2026-c';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
