@@ -847,7 +847,7 @@ body:has(.mask:not(.hide)) .toast{bottom:auto;top:calc(14px + env(safe-area-inse
   <input class="in2 hide" id="evY" inputmode="numeric" maxlength="4">
   <label class="fl">Nhắc trên trang Wallet trước</label>
   <div class="dq" id="evR"><button data-r="0">Không nhắc</button><button data-r="1">1 ngày</button><button data-r="3">3 ngày</button><button data-r="7">1 tuần</button><button data-r="14">2 tuần</button></div>
-  <div class="r" id="evCd" role="switch" aria-checked="false" tabindex="0" style="margin-top:12px;cursor:pointer"><span><b>Đếm ngược mỗi ngày</b><small>Hiện số ngày còn lại ở đầu trang Lịch; bật "Nhắc trên điện thoại" thì mỗi sáng 8:00 điện thoại báo "Còn N ngày".</small></span><span class="sw" style="flex:none"></span></div>
+  <div class="r" id="evCd" role="switch" aria-checked="false" tabindex="0" style="margin-top:12px;cursor:pointer"><span><b>Đếm ngược mỗi ngày</b><small>Hiện số ngày còn lại ở đầu trang Lịch; bật "Nhắc trên điện thoại" thì mỗi sáng 8:00 điện thoại báo "45 ngày nữa · Tết ông Táo", mỗi ngày giảm 1. Đếm được tới ngày bất kỳ trong năm tới.</small></span><span class="sw" style="flex:none"></span></div>
   <label class="fl" for="evNote">Ghi chú</label>
   <input class="in2" id="evNote" autocomplete="off">
   <div class="note" id="evPrev"></div>
@@ -1098,7 +1098,7 @@ var AL = (function () {
 /*@@ js/app/00-dau.js @@*/
 (function () {
   'use strict';
-  var VER = '16/12/2026-c';
+  var VER = '16/12/2026-d';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -2282,7 +2282,7 @@ var AL = (function () {
     if (ev.d > maxD) ev.d = maxD;
     for (var i = 1; i <= maxD; i++) h += '<option value="' + i + '"' + (i === ev.d ? ' selected' : '') + '>' + (ev.cal === 'am' && i <= 10 ? 'Mùng ' + i : i) + '</option>';
     $('evD').innerHTML = h; h = '';
-    for (i = 1; i <= 12; i++) h += '<option value="' + i + '"' + (i === ev.m ? ' selected' : '') + '>Tháng ' + i + (ev.cal === 'am' && (i === 1 || i === 12) ? ' (' + LMN[i] + ')' : '') + '</option>';
+    for (i = 1; i <= 12; i++) h += '<option value="' + i + '"' + (i === ev.m ? ' selected' : '') + '>Tháng ' + (ev.cal === 'am' && (i === 1 || i === 12) ? LMN[i] : i) + '</option>';
     $('evMo').innerHTML = h;
     $('evYL').textContent = ev.k === 'gio' ? 'Năm (không bắt buộc)' : ev.k === 'sn' ? 'Năm sinh (không bắt buộc, để tính tuổi)' : 'Năm bắt đầu (không bắt buộc)';
     ev.y = +$('evY').value || 0;

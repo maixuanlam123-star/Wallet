@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
  */
 
-var VER = '16/12/2026-c'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '16/12/2026-d'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -471,7 +471,7 @@ function cdSync_(ev, off) {
   var o = off ? null : evOccs_(ev, 1)[0], keep = [];
   have.forEach(function (x) {
     if (x.d < t) return; // đã qua: để trong lịch, thôi theo dõi
-    if (!o || x.o !== o.iso || x.n !== cdName_(ev, o)) { try { var e = cal.getEventById(x.i); if (e) e.deleteEvent(); } catch (er) {} return; }
+    if (!o || x.o !== o.iso || x.n !== cdName_(ev, o) || x.f !== 2) { try { var e = cal.getEventById(x.i); if (e) e.deleteEvent(); } catch (er) {} return; }
     keep.push(x);
   });
   if (o) {
@@ -479,14 +479,19 @@ function cdSync_(ev, off) {
     for (var d = t; d < o.iso && d <= last; d = addDaysIso_(d, 1)) {
       if (days.indexOf(d) >= 0) continue;
       var left = isoDiff_(d, o.iso), p = d.split('-'), st = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 1, 0)), nm = cdName_(ev, o);
-      var e2 = cal.createEvent('Còn ' + left + ' ngày đến ' + nm, st, new Date(st.getTime() + 15 * 60000), { description: nm + ': ' + o.iso.split('-').reverse().join('/') + '\n(Đếm ngược từ app Thu chi gia đình)' });
+      var e2 = cal.createEvent(left + ' ngày nữa · ' + nm, st, new Date(st.getTime() + 15 * 60000), { location: cdWhen_(o.iso), description: nm + ' – ' + cdWhen_(o.iso) + '\nMỗi ngày qua số ngày giảm 1. (Đếm ngược từ app Thu chi gia đình)' });
       e2.removeAllReminders(); e2.addPopupReminder(0);
-      keep.push({ i: e2.getId(), d: d, o: o.iso, n: nm }); n++;
+      keep.push({ i: e2.getId(), d: d, o: o.iso, n: nm, f: 2 }); n++;
     }
   }
   if (keep.length) map[ev.id] = keep; else delete map[ev.id];
   P.setProperty('evCd', JSON.stringify(map));
   return n;
+}
+// "Thứ Bảy, 30/01/2027 (23/12 âm)" – giống dòng dưới thẻ đếm ngược trong app
+function cdWhen_(iso) {
+  var p = iso.split('-'), w = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2])).getUTCDay(), L = AL.s2l(+p[2], +p[1], +p[0]);
+  return ['Chủ Nhật', 'Thứ Hai', 'Thứ Ba', 'Thứ Tư', 'Thứ Năm', 'Thứ Sáu', 'Thứ Bảy'][w] + ', ' + p[2] + '/' + p[1] + '/' + p[0] + ' (' + L[0] + '/' + L[1] + (L[3] ? ' nhuận' : '') + ' âm)';
 }
 function addDaysIso_(iso, k) { var p = iso.split('-'), x = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2] + k)); return x.getUTCFullYear() + '-' + pad2_(x.getUTCMonth() + 1) + '-' + pad2_(x.getUTCDate()); }
 function isoDiff_(a, b) { var A = a.split('-'), B = b.split('-'); return Math.round((Date.UTC(+B[0], +B[1] - 1, +B[2]) - Date.UTC(+A[0], +A[1] - 1, +A[2])) / 864e5); }
