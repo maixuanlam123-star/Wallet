@@ -153,7 +153,7 @@ a.mi{text-decoration:none;color:inherit}
 .stats b{display:block;font-size:clamp(13.5px,4vw,16px);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px}
 
 /* ================= nút nhanh ================= */
-.quick{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:18px}
+.quick{display:grid;grid-auto-flow:column;grid-auto-columns:minmax(0,1fr);gap:10px;margin-bottom:18px}
 .qb{border:0;background:var(--card);border-radius:20px;padding:14px 8px 12px;display:flex;flex-direction:column;align-items:center;gap:8px;font-size:13px;font-weight:600;color:var(--ink2);box-shadow:var(--sh)}
 .qb .tile{width:44px;height:44px}
 .drop .qb{outline:2px dashed var(--pri)}
@@ -676,7 +676,7 @@ body:has(.mask:not(.hide)) .toast{bottom:auto;top:calc(14px + env(safe-area-inse
   <section id="vHome">
     <div class="hero" id="hero"><div class="hph hide" id="hPh"><img id="hImg" alt="" decoding="async"></div><div class="hc" id="heroC"></div></div>
     <div class="quick" id="quick">
-      <button class="qb" id="btnCam"><span class="tile" style="--c:#2e90fa"><svg class="i" viewBox="0 0 24 24"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7H8l1.5-2h5L16 7h2.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></svg></span>Chụp bill</button>
+      <button class="qb hide" id="btnCam"><span class="tile" style="--c:#2e90fa"><svg class="i" viewBox="0 0 24 24"><path d="M4 8.5A1.5 1.5 0 0 1 5.5 7H8l1.5-2h5L16 7h2.5A1.5 1.5 0 0 1 20 8.5v9a1.5 1.5 0 0 1-1.5 1.5h-13A1.5 1.5 0 0 1 4 17.5z"/><circle cx="12" cy="13" r="3.5"/></svg></span>Chụp bill</button>
       <button class="qb" id="btnAdd"><span class="tile" style="--c:#12a150"><svg class="i" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span>Nhập tay</button>
       <button class="qb" id="btnBud"><span class="tile" style="--c:#f79009"><svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="5"/><circle cx="12" cy="12" r="1"/></svg></span>Ngân sách</button>
     </div>
@@ -1139,7 +1139,7 @@ var AL = (function () {
 /*@@ js/app/00-dau.js @@*/
 (function () {
   'use strict';
-  var VER = '22/12/2026-d';
+  var VER = '22/12/2026-f';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -3896,11 +3896,13 @@ var NOQT = (function () {
     else if (a === 'edit') { var r = S.rows.find(function (x) { return x.id === it.r.id; }); if (r) openEd(r, { onDel: function () { it.st = 'undone'; renderQueue(); } }); }
     else if (a === 'undo') { var r2 = S.rows.concat(S.moves).find(function (x) { return x.id === it.r.id; }); if (r2) { it.st = 'undone'; renderQueue(); delRow(r2); } }
   };
-  $('btnCam').onclick = function () { $('fCam').click(); };
   // mặc định chọn 1 ảnh: Android mở thẳng trình chọn ảnh / Bộ sưu tập; bật "chọn nhiều" thì máy có thể hỏi chọn app
   function setMulti() { if (localStorage.getItem('thu-chi-gd-multi') === '1') $('fPick').setAttribute('multiple', ''); else $('fPick').removeAttribute('multiple'); }
   setMulti();
   $('btnPick').onclick = function () { $('fPick').click(); };
+  // Android: bảng chọn đã có Máy ảnh. iPhone / iPad: thêm ô "Chụp bill" mở thẳng máy ảnh (iPad tự nhận là Macintosh nhưng có cảm ứng). Trang thử 3 máy báo loại máy qua window.name.
+  var IOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) || (!!window.DEMO && window.name === 'may-ios');
+  $('btnCam').classList.toggle('hide', !IOS); $('btnCam').onclick = function () { $('fCam').click(); };
   $('fCam').onchange = $('fPick').onchange = $('fPdf').onchange = function () { addFiles(this.files); this.value = ''; };
   document.addEventListener('paste', function (e) {
     if ($('vMain').classList.contains('hide')) return;
