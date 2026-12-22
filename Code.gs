@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
  */
 
-var VER = '22/12/2026-b'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '22/12/2026-c'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án', 'Nhóm giao dịch', 'Thuộc khoản vay'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -944,6 +944,71 @@ function idRows_(sh) {
   return map;
 }
 
+/* ---------- Quy tắc vay nợ ---------- */
+/*QTNO*//* QUY TẮC VAY NỢ – dùng chung nguyên văn cho máy chủ (Code.gs) và app (index.html); sửa ở chung/quy-tac-no.js rồi chạy ghep.sh.
+   Duyệt từng ngày theo thứ tự (cùng ngày: vay trước, trả sau; trả đích danh trước, tự trừ sau; rồi theo mã khoản):
+   - trả có l = mã khoản vay: chỉ trừ đúng khoản đó, khoản đó phải đã phát sinh;
+   - trả không ghi l: trừ khoản cũ nhất trong các khoản ĐÃ phát sinh tới ngày trả. Khoản vay về sau không làm đổi phân bổ trước đó.
+   - l trỏ tới khoản không còn: "mất khoản vay" – không tự chuyển sang khoản khác. */
+var NOQT = (function () {
+  var IN = { vay: 'vay', cho: 'cho' }, BACK = { tra: 'vay', thu: 'cho' };
+  function nm(s) { return String(s || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/đ/g, 'd').replace(/\s+/g, ' ').trim(); }
+  function party(r) { return r.c === 'Vợ chồng' ? 'vc:' : (r.c === 'Ngân hàng' ? 'nh:' : 'cn:') + nm(r.p); }
+  function key(r) { return (r.u || 'c') + '|' + party(r); }
+  function goc(r) { return !!r && r.t === 'no' && !!(IN[r.v] || BACK[r.v]); } // khoản gốc (không phải tiền lãi)
+  function run(rows, asOf) { // các dòng của MỘT người với MỘT đối tác
+    var by = {}, o = { loans: [], over: 0, lost: 0, early: 0, bad: [], alloc: {}, name: '' };
+    var L = rows.filter(function (r) { return goc(r) && (!asOf || asOf === '*' || r.d <= asOf); }).sort(function (a, b) {
+      return a.d < b.d ? -1 : a.d > b.d ? 1 : (IN[a.v] ? 0 : a.l ? 1 : 2) - (IN[b.v] ? 0 : b.l ? 1 : 2) || (String(a.id) < String(b.id) ? -1 : String(a.id) > String(b.id) ? 1 : 0);
+    }), all = {}, sum = { vay: 0, tra: 0, cho: 0, thu: 0 };
+    rows.forEach(function (r) { if (goc(r) && IN[r.v]) all[r.id] = r; });
+    L.forEach(function (r) {
+      o.name = r.p || o.name; sum[r.v] += r.a;
+      if (IN[r.v]) { by[r.id] = { id: r.id, r: r, side: r.v, a: r.a, paid: 0 }; o.loans.push(by[r.id]); return; }
+      var s = BACK[r.v], left = r.a, al = o.alloc[r.id] = [], give = function (x) { var k = Math.min(left, x.a - x.paid); if (k > 0) { x.paid += k; left -= k; al.push([x.id, k]); } };
+      var no = function (code, x, n) { o.bad.push({ code: code, id: r.id, d: r.d, v: r.v, n: n, one: x ? { id: x.id, d: (x.r || x).d, a: x.a, paid: x.paid || 0 } : null, back: sum[r.v], lent: sum[s] }); };
+      if (r.l) {
+        var x = by[r.l];
+        if (x && x.side === s) { give(x); if (left > 0) { o.over += left; no('over', x, left); } }
+        else if (all[r.l] && all[r.l].v === s) { o.early++; no('early', all[r.l], left); }
+        else { o.lost++; no('lost', null, left); }
+      } else { o.loans.forEach(function (x) { if (left > 0 && x.side === s) give(x); }); if (left > 0) { o.over += left; no('over', null, left); } }
+    });
+    o.loans.forEach(function (x) { x.left = x.a - x.paid; });
+    o.sum = sum; o.owe = sum.vay - sum.tra; o.due = sum.cho - sum.thu;
+    return o;
+  }
+  function split(rows) { var m = {}; rows.forEach(function (r) { if (r.t === 'no') { var k = key(r); (m[k] = m[k] || []).push(r); } }); return m; }
+  function num(n) { return (n < 0 ? '-' : '') + String(Math.abs(Math.round(n))).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); }
+  function dv(d) { return String(d || '').split('-').reverse().join('/'); }
+  // So sổ trước và sau thay đổi; chỉ báo khi thay đổi này làm sai THÊM ở đúng đối tác bị đụng tới (sổ cũ sai sẵn không chặn việc khác).
+  // touched: các dòng cũ và mới bị đụng tới. Trả null hoặc { code, key, left (dư mới nhất của sổ trước), msg }.
+  function check(before, after, touched) {
+    var ks = {}, B = split(before), A = split(after), out = null;
+    touched.forEach(function (r) { if (r && r.t === 'no') ks[key(r)] = 1; });
+    Object.keys(ks).some(function (k) {
+      var b = run(B[k] || []), a = run(A[k] || []), code = a.lost > b.lost ? 'lost' : a.early > b.early ? 'early' : a.over > b.over ? 'over' : ''; if (!code) return false;
+      var L = a.bad.filter(function (x) { return x.code === code; }), x = L[L.length - 1], ra = x.v === 'tra', vc = /\|vc:$/.test(k), ten = vc ? 'người kia' : a.name || b.name || 'người này', left = Math.max(0, ra ? b.owe : b.due), m;
+      var T = function (n) { return num(n) + ' đ'; }, lo = ra ? 'vay' : 'cho vay';
+      if (code === 'lost') m = 'Khoản ' + lo + ' này còn ' + a.lost + ' lần ' + (ra ? 'trả' : 'thu') + ' ghi đích danh cho nó. Xoá các lần đó, hoặc chuyển sang khoản khác trước.';
+      else if (code === 'early') m = 'Khoản ' + lo + ' ngày ' + dv(x.one.d) + ': ngày ' + (ra ? 'trả ' : 'thu ') + dv(x.d) + ' trước ngày vay.';
+      else if (x.one) m = 'Khoản ' + lo + ' ngày ' + dv(x.one.d) + ', ' + T(x.one.a) + ': số đã ' + (ra ? 'trả' : 'thu') + ' sẽ lớn hơn số đã vay ' + T(x.n) + '. Chọn khoản khác hoặc sửa lại số tiền.';
+      else m = 'Tính đến ngày ' + dv(x.d) + ', số đã ' + (ra ? 'trả cho ' : 'thu của ') + ten + ' (' + T(x.back) + ') sẽ lớn hơn số đã ' + lo + ' (' + T(x.lent) + '). Kiểm tra lại số tiền và ngày.';
+      if (code === 'over') m += ' Sổ chung hiện còn ' + (ra ? 'nợ ' : 'phải thu ') + T(left) + '.';
+      out = { code: code, key: k, left: left, msg: m }; return true;
+    });
+    return out;
+  }
+  // các lần trả KHÔNG bị sửa mà bị tính sang khoản vay khác sau thay đổi (vd. ghi thêm một lần trả lùi ngày)
+  function moved(before, after, touched) {
+    var ks = {}, B = split(before), A = split(after), dem = {}, skip = {}; // hai vế vợ chồng tính là một lần
+    touched.forEach(function (r) { if (r) { skip[r.id] = 1; if (r.t === 'no') ks[key(r)] = 1; } });
+    Object.keys(ks).forEach(function (k) { var b = run(B[k] || []).alloc, a = run(A[k] || []).alloc; Object.keys(b).forEach(function (id) { if (!skip[id] && a[id] && JSON.stringify(a[id]) !== JSON.stringify(b[id])) dem[id.replace(/~$/, '')] = 1; }); });
+    return Object.keys(dem).length;
+  }
+  return { nm: nm, party: party, key: key, goc: goc, run: run, split: split, check: check, moved: moved };
+})();/*END QTNO*/
+
 /* ---------- Ghi sổ an toàn ---------- */
 // Cột chữ: Google Sheets tự biến "=…", "+…" thành công thức, "0912…" thành số, "12/11/2026" thành ngày.
 // Thêm dấu nháy đơn ở đầu (Sheets hiểu là "đây là chữ", không hiện trong ô), ghi xong đọc lại để chắc chắn.
@@ -967,20 +1032,22 @@ function walOpen_(r) { return r.map(function (x) { return x && x.$d ? new Date(x
 function walUndo_() {
   var w = null; try { w = JSON.parse(bigGet_('wal') || 'null'); } catch (e) {}
   if (w) {
-    var sh = sheet_(), tz = tz_(), at = idRows_(sh), add = [];
+    var sh = sheet_(), tz = tz_(), at = idRows_(sh), add = [], bo = [];
     w.rows.forEach(function (x) {
+      if (!x[1]) { var q = at[x[0]]; if (q && rowOut_(sh.getRange(q, 1, 1, NCOL).getValues()[0], tz).rv === rowOut_(walOpen_(x[2]), tz).rv) bo.push(q); return; } // dòng mới thêm trong lần ghi dở → bỏ
       var old = walOpen_(x[1]), r = at[x[0]]; if (!r) { if (w.op === 'del') add.push(old); return; }
       if (!x[2]) return;
       var now = rowOut_(sh.getRange(r, 1, 1, NCOL).getValues()[0], tz).rv;
       if (now !== rowOut_(old, tz).rv && now === rowOut_(walOpen_(x[2]), tz).rv) putRows_(sh, r, [old]); // dòng ai đó vừa sửa tay thì để nguyên
     });
     if (add.length) putRows_(sh, sh.getLastRow() + 1, add);
+    bo.sort(function (a, b) { return b - a; }).forEach(function (r) { sh.deleteRows(r, 1); });
     Logger.log('Đã khôi phục lần ghi dở dang: ' + w.rows.length + ' dòng');
   }
   bigDel_('wal');
 }
 function walRun_(op, rows, fn) { // rows: [[id, dòng cũ, dòng mới | null]]
-  bigSet_('wal', JSON.stringify({ op: op, rows: rows.map(function (x) { return [x[0], walPack_(x[1]), x[2] ? walPack_(x[2]) : null]; }) }));
+  bigSet_('wal', JSON.stringify({ op: op, rows: rows.map(function (x) { return [x[0], x[1] ? walPack_(x[1]) : null, x[2] ? walPack_(x[2]) : null]; }) }));
   try { fn(); } catch (e) { try { walUndo_(); } catch (e2) {} throw e; }
   bigDel_('wal');
 }
@@ -994,6 +1061,9 @@ function logE_(act, list) { // list: [[cũ, mới | null]] dạng rowOut_
     var n = sh.getLastRow() - 1; if (n > LOG_MAX) sh.deleteRows(2, n - LOG_MAX + 500);
   } catch (e) { Logger.log('Chưa ghi được nhật ký sửa: ' + e.message); }
 }
+// Mã các khoản vừa xoá (600 khoản gần nhất): lần gửi cũ tới muộn không làm khoản đã xoá sống lại
+function tomb_() { var o = {}; String(bigGet_('tomb') || '').split(',').forEach(function (x) { if (x) o[x] = 1; }); return o; }
+function tombAdd_(ids) { var L = String(bigGet_('tomb') || '').split(',').filter(function (x) { return x && ids.indexOf(x) < 0; }).concat(ids); bigSet_('tomb', L.slice(-600).join(',')); }
 function editAll_() { return props_().getProperty('editAll') === '1'; }
 
 /* ---------- Kiểm tra khoản trước khi ghi ---------- */
@@ -1015,32 +1085,55 @@ function rowErr_(o) {
 // Các dòng cùng nhóm (g, hoặc cặp vợ chồng id / id~) ghi cùng nhau hoặc không ghi dòng nào.
 function add_(rows) {
   if (!rows.length) return { ok: true, ids: [], res: [] };
-  if (rows.length > 1000) return { ok: false, error: 'Tối đa 1.000 khoản mỗi lần' };
-  var sh = sheet_(), tz = tz_(), have = idRows_(sh), by = {}, res = [];
+  if (rows.length > 1000) return { ok: false, fix: 1, error: 'Tối đa 1.000 khoản mỗi lần' };
+  var sh = sheet_(), tz = tz_(), have = idRows_(sh), by = {}, res = [], tomb = null;
   rows.forEach(function (o, i) {
     var e = rowErr_(o), id = o && o.id ? String(o.id) : newId_(), x = res[i] = { i: i, id: id, st: 'new' };
     if (e) { x.st = 'err'; x.error = e; return; }
     o.id = id; x.row = rowIn_(o); x.out = rowOut_(x.row, tz); x.rv = x.out.rv;
     if (by[id]) { if (by[id].rv === x.rv) { x.st = 'dup'; x.of = by[id]; } else { x.st = by[id].st = 'conflict'; x.error = by[id].error = 'Hai khoản khác nhau trùng mã trong cùng lần gửi'; } return; }
     by[id] = x;
-    if (have[id]) { var cur = rowOut_(sh.getRange(have[id], 1, 1, NCOL).getValues()[0], tz); if (cur.rv === x.rv) x.st = 'dup'; else { x.st = 'conflict'; x.error = 'Khoản này đã có trong sổ với nội dung khác'; x.cur = cur; } }
+    if (!have[id]) { tomb = tomb || tomb_(); if (tomb[id]) { x.st = 'err'; x.code = 'gone'; x.error = 'Khoản này đã vào sổ rồi bị xoá ở máy khác'; } return; }
+    x.raw = sh.getRange(have[id], 1, 1, NCOL).getValues()[0]; var cur = x.old = rowOut_(x.raw, tz);
+    if (cur.rv === x.rv) { x.st = 'dup'; return; }
+    // was: các nội dung mà CHÍNH máy này đã gửi (hoặc người dùng đã xem và chọn ghi đè). Sổ đúng bằng một trong số đó → là bản sửa của mình, ghi tiếp;
+    // khác → máy khác đã sửa, không ghi đè, trả bản hiện có để người dùng chọn.
+    var own = (Array.isArray(o.was) ? o.was.slice(0, 12) : []).some(function (w) { return w && !rowErr_(Object.assign({}, w, { id: id })) && rowOut_(rowIn_(Object.assign({}, w, { id: id })), tz).rv === cur.rv; });
+    if (own) { x.st = 'upd'; x.row[8] = x.raw[8] || x.row[8]; if (x.raw[11]) x.row[11] = x.raw[11]; x.out = rowOut_(x.row, tz); x.rv = x.out.rv; return; }
+    x.st = 'conflict'; x.error = 'Khoản này vừa được sửa ở máy khác'; x.cur = cur;
   });
   res.forEach(function (x) { // vợ chồng: phải đủ hai vế đối ứng; ngoài ra ai ghi mang tên người đó
     if (!x.out || x.st === 'err') return;
     if (isVC_(x.out)) { var q = by[pairId_(x.id)]; if (!q || !q.out || !mirror_(x.out, q.out)) { x.st = 'err'; x.error = 'Khoản vợ chồng thiếu hoặc lệch vế của người kia'; } }
-    else if (x.out.u !== ME_) { x.st = 'err'; x.error = 'Không ghi thay người kia được'; }
+    else if (x.out.u !== ME_ || x.old && x.old.u !== ME_) { x.st = 'err'; x.error = 'Không ghi thay người kia được'; }
   });
-  var G = {}; res.forEach(function (x) { var o = rows[x.i], k = o && o.g ? 'g:' + o.g : isVC_(o) ? 'p:' + String(x.id).replace(/~$/, '') : ''; if (k) (G[k] = G[k] || []).push(x); });
-  Object.keys(G).forEach(function (k) {
-    var b = G[k].filter(function (x) { return x.st === 'err' || x.st === 'conflict'; })[0]; if (!b) return;
-    G[k].forEach(function (x) { if (x.st === 'new' || x.st === 'dup' && x.of) { x.st = 'err'; x.error = 'Chưa ghi vì khoản đi kèm bị lỗi: ' + b.error; } });
+  // nhóm nghiệp vụ: cùng g, cặp vợ chồng, hoặc một dòng lẻ
+  var G = {}, KS = []; res.forEach(function (x) { var o = rows[x.i], k = o && o.g && !/^L:/.test(o.g) ? 'g:' + o.g : isVC_(o) ? 'p:' + String(x.id).replace(/~$/, '') : 'd:' + x.i; if (!G[k]) { G[k] = []; KS.push(k); } G[k].push(x); });
+  var live = function (x) { return x.st === 'new' || x.st === 'upd'; }, base = null;
+  KS.forEach(function (k) {
+    var L = G[k], b = L.filter(function (x) { return x.st === 'err' || x.st === 'conflict'; })[0];
+    if (!b && L.some(function (x) { return live(x) && (x.out.t === 'no' || x.old && x.old.t === 'no'); })) { // kiểm tra nợ trên sổ MỚI NHẤT, trong khoá
+      if (!base) base = rowsScan_(false) || rowsScan_(true);
+      var M = {}; L.forEach(function (x) { if (live(x)) M[x.id] = x; });
+      var aft = base.map(function (r) { var m = M[r.id]; return m ? m.out : r; }).concat(L.filter(function (x) { return x.st === 'new'; }).map(function (x) { return x.out; })), tc = [];
+      L.forEach(function (x) { if (live(x)) { tc.push(x.out); if (x.old) tc.push(x.old); } });
+      var no = NOQT.check(base, aft, tc);
+      if (no) { L.forEach(function (x) { if (live(x)) { x.st = 'err'; x.code = 'no'; x.left = no.left; x.error = no.msg; } }); return; }
+      base = aft;
+    }
+    if (b) L.forEach(function (x) { if (live(x) || x.st === 'dup' && x.of) { x.st = 'err'; x.code = 'kem'; x.error = 'Chưa ghi vì khoản đi kèm bị lỗi: ' + b.error; } });
   });
-  res.forEach(function (x) { if (x.of && x.of.st !== 'new' && x.of.st !== 'dup') { x.st = x.of.st; x.error = x.of.error; } });
-  var put = res.filter(function (x) { return x.st === 'new'; });
-  if (put.length) putRows_(sh, sh.getLastRow() + 1, put.map(function (x) { return x.row; })); // một lần ghi liền khối
+  res.forEach(function (x) { if (x.of && !/^(new|dup|upd)$/.test(x.of.st)) { x.st = x.of.st; x.error = x.of.error; } });
+  var put = res.filter(function (x) { return x.st === 'new'; }), ups = res.filter(function (x) { return x.st === 'upd'; });
+  var ghi = function () { // sửa tại chỗ trước, thêm mới sau cùng trong một lần ghi liền khối
+    ups.forEach(function (x) { putRows_(sh, have[x.id], [x.row]); });
+    if (put.length) putRows_(sh, sh.getLastRow() + 1, put.map(function (x) { return x.row; }));
+  };
+  if (ups.length + (put.length ? 1 : 0) > 1) walRun_('mix', ups.map(function (x) { return [x.id, x.raw, x.row]; }).concat(put.map(function (x) { return [x.id, null, x.row]; })), ghi); else ghi();
+  if (ups.length) logE_('Sửa (gửi lại từ hàng chờ)', ups.map(function (x) { return [x.old, x.out]; }));
   var bad = res.filter(function (x) { return x.st === 'err' || x.st === 'conflict'; });
-  var r = { ok: !bad.length, ids: res.filter(function (x) { return x.st === 'new' || x.st === 'dup'; }).map(function (x) { return x.id; }),
-    res: res.map(function (x) { var o = { i: x.i, id: x.id, st: x.st, rv: x.rv }; if (x.error) o.error = x.error; if (x.cur) o.cur = x.cur; return o; }) };
+  var r = { ok: !bad.length, ids: res.filter(function (x) { return /^(new|dup|upd)$/.test(x.st); }).map(function (x) { return x.id; }),
+    res: res.map(function (x) { var o = { i: x.i, id: x.id, st: x.st, rv: x.rv }; ['error', 'cur', 'code', 'left'].forEach(function (k) { if (x[k] !== undefined) o[k] = x[k]; }); return o; }) };
   if (bad.length) r.error = bad.length + ' khoản chưa ghi được: ' + bad[0].error;
   return r;
 }
@@ -1068,7 +1161,7 @@ function updMany_(list) {
     var v = rowIn_(o);
     v[8] = old[8] || v[8]; if (old[11]) v[11] = old[11]; if (o.g === undefined) v[14] = old[14]; if (o.l === undefined) v[15] = old[15]; // giữ nguồn ban đầu, người ghi, nhóm
     if (o.rv && o.rv !== cur.rv) { conf.push(cur); return; }
-    var nw = rowOut_(v, tz), nc = Object.assign({}, nw, { c: cur.c }), only = rvOf_(nc) === cur.rv; // chỉ đổi tên mục (sửa danh mục) thì ai cũng được
+    var nw = rowOut_(v, tz), nc = Object.assign({}, nw, { c: cur.c }), only = cur.t !== 'no' && nw.t !== 'no' && rvOf_(nc) === cur.rv; // chỉ đổi tên mục (sửa danh mục) thì ai cũng được
     if (isVC_(cur) || isVC_(nw)) {
       var pid = pairId_(o.id), pi = at[pid];
       if (pi !== undefined && !only && (cur.d !== nw.d || cur.a !== nw.a || cur.v !== nw.v || isVC_(cur) !== isVC_(nw)) && !(inL[pid] && mirror_(nw, inL[pid]) || !isVC_(nw) && inL[pid])) { err = err || 'Khoản vợ chồng phải sửa đủ cả hai vế'; return; }
@@ -1079,6 +1172,11 @@ function updMany_(list) {
   if (miss.length) return { ok: false, stale: true, miss: miss, error: miss.length + ' khoản không còn trong sổ (có thể đã bị xoá ở máy khác). Chưa sửa khoản nào.' };
   if (conf.length) return { ok: false, conflict: true, cur: conf[0], rows: conf, error: 'Khoản này vừa được sửa ở máy khác. Chưa ghi đè.' };
   if (err) return { ok: false, error: err };
+  if (Object.keys(put).some(function (i) { return put[i].cur.t === 'no' || put[i].nw.t === 'no'; })) { // sổ nợ: thử thay đổi trên bản sao rồi mới ghi
+    var B0 = all.filter(function (r) { return r[1] !== '' || r[4] !== ''; }).map(function (r) { return rowOut_(r, tz); }), N = {}, tc = [];
+    Object.keys(put).forEach(function (i) { N[put[i].cur.id] = put[i].nw; tc.push(put[i].cur, put[i].nw); });
+    var no = NOQT.check(B0, B0.map(function (r) { return N[r.id] || r; }), tc); if (no) return { ok: false, stale: true, code: 'no', left: no.left, error: no.msg };
+  }
   var ks = Object.keys(put).map(Number).sort(function (a, b) { return a - b; }), runs = [], rvs = {};
   for (var k = 0; k < ks.length; k++) { if (k && ks[k] === ks[k - 1] + 1) runs[runs.length - 1].push(ks[k]); else runs.push([ks[k]]); }
   var go = function () { runs.forEach(function (R) { putRows_(sh, R[0] + 2, R.map(function (x) { return put[x].v; })); }); };
@@ -1102,11 +1200,17 @@ function del_(ids, rvs) {
   });
   if (conf) return { ok: false, conflict: true, cur: conf, error: 'Khoản này vừa được sửa ở máy khác. Chưa xoá.' };
   if (err) return { ok: false, error: err };
+  var del = rs.map(function (r) { return olds[r][1]; });
+  if (del.some(function (x) { return x.t === 'no'; })) {
+    var B0 = rowsScan_(false) || rowsScan_(true), D = {}; del.forEach(function (x) { D[x.id] = 1; });
+    var no = NOQT.check(B0, B0.filter(function (r) { return !D[r.id]; }), del); if (no) return { ok: false, stale: true, code: 'no', left: no.left, error: no.msg };
+  }
   rs.sort(function (a, b) { return b - a; });
   var runs = []; rs.forEach(function (r) { var l = runs[runs.length - 1]; if (l && l[l.length - 1] === r + 1) l.push(r); else runs.push([r]); });
   var go = function () { runs.forEach(function (R) { sh.deleteRows(R[R.length - 1], R.length); }); };
   if (runs.length > 1) walRun_('del', rs.map(function (r) { return [String(olds[r][0][0]), olds[r][0], null]; }), go); else go();
   if (rs.length) logE_('Xoá', rs.map(function (r) { return [olds[r][1], null]; }));
+  tombAdd_(ids);
   return { ok: true, n: rs.length, gone: gone };
 }
 
@@ -1441,10 +1545,16 @@ function soat_() {
     if (!o.a) add('Không có số tiền', ten(o)); if (!o.w) add('Chưa ghi ví', ten(o));
     if (o.t === 'no' && o.j && /^(cho|thu)$/.test(o.v)) add('Cho vay trong dự án (bản cũ tính nhầm thành lỗ / lãi)', o.j + ': ' + ten(o));
   });
+  var NO = NOQT.split(rows), hd = [], num = function (x) { return String(Math.abs(x)).replace(/\B(?=(\d{3})+(?!\d))/g, '.'); };
+  Object.keys(NO).forEach(function (k) {
+    var o = NOQT.run(NO[k]), h = NOQT.run(NO[k], t), u = k.charAt(0), ai = U[u] + ' – ' + (/\|vc:$/.test(k) ? 'vợ chồng' : o.name || 'không tên'), m = {}; NO[k].forEach(function (r) { m[r.id] = r; });
+    o.bad.forEach(function (x) { add({ over: 'Trả / thu vượt số đã vay', lost: 'Lần trả ghi cho khoản vay không còn', early: 'Trả trước ngày vay' }[x.code], ai + ': ' + ten(m[x.id])); });
+    h.loans.forEach(function (x) { hd.push([ai, x.side === 'vay' ? 'vay' : 'cho vay', vn(x.r.d), x.a, x.left]); });
+  });
   if (n > 0) sh.getRange(2, 1, n, NCOL).getFormulas().forEach(function (f, i) { if (TXT_COL.some(function (c) { return f[c]; })) add('Ô chữ đang là công thức', 'dòng ' + (i + 2)); });
-  var tk = {}; rows.forEach(function (o) { var k = tk[o.u] = tk[o.u] || { so: 0, chi: 0, thu: 0, vay: 0, tra: 0, cho: 0, thuNo: 0 }; k.so++; if (o.t === 'no') { var f = { vay: 'vay', tra: 'tra', cho: 'cho', thu: 'thuNo' }[o.v]; if (f) k[f] += o.a; } else if (k[o.t] !== undefined) k[o.t] += o.a; });
+  var tk = {}; rows.forEach(function (o) { var k = tk[o.u] = tk[o.u] || { so: 0, chi: 0, thu: 0, vay: 0, tra: 0, cho: 0, thuNo: 0, tm: 0, nh: 0 }; k.so++; if (o.d <= t) { if (o.t === 'ck') { var tu = o.w === 'tm' ? 'tm' : 'nh'; k[tu] -= o.a; k[tu === 'tm' ? 'nh' : 'tm'] += o.a; } else if (o.w) k[o.w] += o.t === 'thu' || /^(vay|thu|nl)$/.test(o.v || '') ? o.a : -o.a; } if (o.t === 'no') { var f = { vay: 'vay', tra: 'tra', cho: 'cho', thu: 'thuNo' }[o.v]; if (f) k[f] += o.a; } else if (k[o.t] !== undefined) k[o.t] += o.a; });
   Object.keys(S).forEach(function (k) { out.push({ k: k, n: S[k].length, l: S[k].slice(0, 100) }); });
   var lich = []; try { if (props_().getProperty('calId')) lich = lichThua_(); } catch (e) { lich = []; }
   if (lich.length) out.push({ k: 'Nhắc trong Google Calendar nghi thừa', n: lich.length, l: lich.slice(0, 100) });
-  return { ok: true, so: rows.length, tong: tk, muc: out };
+  return { ok: true, so: rows.length, tong: tk, hd: hd, muc: out };
 }
