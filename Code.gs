@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
  */
 
-var VER = '22/12/2026-f'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '24/12/2026-a'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án', 'Nhóm giao dịch', 'Thuộc khoản vay'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -49,7 +49,7 @@ function doPost(e) {
 
 function handle_(b) {
   b = b || {};
-  var me = whoAmI_(b.token);
+  var me = whoAmI_(b.token, b.dev);
   if (!me && LOCKED_) return { ok: false, locked: true, error: 'Nhập sai mật khẩu quá nhiều lần. Thử lại sau 15 phút.' };
   if (!me) return { ok: false, auth: false, error: 'Sai mật khẩu' };
   ME_ = me;
@@ -57,6 +57,7 @@ function handle_(b) {
   if (me === 'c' && !/^(login|logout|passChange)$/.test(b.action) && auth_().def) return { ok: false, mustChange: true, error: 'Đặt mật khẩu mới trước khi xem sổ' };
   switch (b.action) {
     case 'login': var L = { ok: true, def: me === 'c' && !!auth_().def, ver: VER, me: me, users: users_() };
+      if (!devOk_(b.dev)) L.dev = devNew_(); // mã máy quen: người lạ nhập sai nhiều lần thì máy này vẫn đăng nhập được
       if (VIA_PASS_) { L.sess = sessNew_(me); L.weak = !L.def && String(b.token).trim().length < PASS_MIN; } // mật khẩu cũ ngắn → app nhắc đổi
       return L;
     case 'logout': if (isSess_(b.token)) sessEdit_(function (m) { delete m[sessKey_(b.token)]; }); return { ok: true };
@@ -69,7 +70,7 @@ function handle_(b) {
     case 'bill': return bill_(b);
     case 'gemCfg': return { ok: false, error: 'Khoá Gemini chỉ nằm trên máy chủ' }; // bản app cũ hỏi khoá → tự chuyển sang đọc qua máy chủ
     case 'userSet': return userSet_(b, me);
-    case 'photoList': return photoList_(b.pgen);
+    case 'photoList': return b.fresh ? photoFresh_(b.pgen) : photoList_(b.pgen);
     case 'photoUp': return phLock_(function () { return photoUp_(b); });
     case 'photoGet': return photoGet_(b.id, Math.max(50, Math.min(1600, +b.s || 900)));
     case 'photoEdit': return phLock_(function () { return photoEdit_(b); });
@@ -79,6 +80,7 @@ function handle_(b) {
     case 'evSave': return withLock_(function () { return evSave_(b.ev || {}); });
     case 'evDel': return withLock_(function () { return evDel_(b.id); });
     case 'soat': return soat_();
+    case 'lichDon': return withLock_(lichDon_);
     case 'calOn': return withLock_(function () { return calOn_(!!b.on); });
     default: return { ok: false, error: 'Lệnh không hợp lệ: ' + b.action };
   }
@@ -163,7 +165,7 @@ function auth2_() { var raw = props_().getProperty('auth2'); if (raw) { try { re
 // Máy không còn giữ mật khẩu; đăng xuất / đổi mật khẩu là mã phiên hết hiệu lực.
 // Chống dò mật khẩu: sai 5 lần liền → mọi lần nhập mật khẩu bị từ chối 15 phút (máy đã đăng nhập vẫn dùng bình thường).
 var SESS_IDLE = 60 * 864e5, SESS_ABS = 180 * 864e5; // phiên hết hạn khi không dùng 60 ngày, hoặc sau 180 ngày kể từ lúc đăng nhập
-var SESS_MAX = 60, LF_MAX = 5, LF_TTL = 900, LOCKED_ = false, VIA_PASS_ = false;
+var SESS_MAX = 60, LF_MAX = 5, LF_TTL = 900, DEV_MAX = 30, LOCKED_ = false, VIA_PASS_ = false;
 function isSess_(t) { return /^s1\.[0-9a-f]{64}$/.test(String(t || '')); }
 function sessAll_() { try { return JSON.parse(props_().getProperty('sess') || '{}') || {}; } catch (e) { return {}; } }
 function sessKey_(t) { return hash_('sess', String(t)); }
@@ -180,9 +182,21 @@ function sessNew_(u) {
 function sessOld_(s, now) { return now - s.t > SESS_IDLE || now - (s.c || s.t) > SESS_ABS; }
 // bỏ các phiên của một người (keep = mã phiên được giữ lại)
 function sessDrop_(u, keep) { var kk = keep && isSess_(keep) ? sessKey_(keep) : ''; sessEdit_(function (m) { Object.keys(m).forEach(function (k) { if (m[k].u === u && k !== kk) delete m[k]; }); }); }
-function lfGet_() { var c = cache_(); return c ? +(c.get('lf') || 0) : 0; }
-function lfPut_(n) { var c = cache_(); if (!c) return; if (n) c.put('lf', String(n), LF_TTL); else c.remove('lf'); }
-function whoAmI_(t) {
+// Bộ đếm nhập sai nằm trong Thuộc tính 'lf' = { khoá: [số lần, lúc] }: 'g' dùng chung cho máy lạ, mỗi máy quen một khoá riêng.
+// Mỗi lần thử được TÍNH TRƯỚC, trong khoá, rồi mới so mật khẩu → gửi nhiều lần cùng lúc cũng chỉ được LF_MAX lần.
+function lfAll_() { var m = {}, now = Date.now(); try { m = JSON.parse(props_().getProperty('lf') || '{}') || {}; } catch (e) {} Object.keys(m).forEach(function (k) { if (!m[k] || now - m[k][1] > LF_TTL * 1000) delete m[k]; }); return m; }
+function lfTake_(k) { // false = đã hết lượt
+  if ((lfAll_()[k] || [0])[0] >= LF_MAX) return false;
+  var lock = LockService.getScriptLock(); lock.waitLock(10000);
+  try { var m = lfAll_(), n = (m[k] || [0])[0]; if (n >= LF_MAX) return false; m[k] = [n + 1, Date.now()]; props_().setProperty('lf', JSON.stringify(m)); return true; } finally { lock.releaseLock(); }
+}
+function lfClear_(k) { var lock = LockService.getScriptLock(); lock.waitLock(10000); try { var m = lfAll_(); if (k) delete m[k]; if (k && Object.keys(m).length) props_().setProperty('lf', JSON.stringify(m)); else props_().deleteProperty('lf'); } finally { lock.releaseLock(); } }
+// Máy quen: máy từng đăng nhập đúng được giữ một mã riêng (chỉ lưu dạng băm). Mã này KHÔNG mở được sổ, chỉ để đếm lần sai riêng cho máy.
+function devAll_() { try { return JSON.parse(props_().getProperty('devs') || '[]') || []; } catch (e) { return []; } }
+function devKey_(d) { return hash_('dev', String(d)).slice(0, 24); }
+function devOk_(d) { return /^d1\.[0-9a-f]{32}$/.test(String(d || '')) && devAll_().indexOf(devKey_(d)) >= 0; }
+function devNew_() { var d = 'd1.' + Utilities.getUuid().replace(/-/g, '').toLowerCase(), lock = LockService.getScriptLock(); lock.waitLock(10000); try { props_().setProperty('devs', JSON.stringify(devAll_().concat([devKey_(d)]).slice(-DEV_MAX))); } finally { lock.releaseLock(); } return d; }
+function whoAmI_(t, dev) {
   LOCKED_ = false; VIA_PASS_ = false;
   if (!t) return '';
   if (isSess_(t)) { 
@@ -190,14 +204,15 @@ function whoAmI_(t) {
     if (now - s.t > 864e5) { try { sessEdit_(function (m) { if (m[sk]) { m[sk].c = m[sk].c || m[sk].t; m[sk].t = now; } }); } catch (e) {} } // còn dùng → gia hạn, mỗi ngày ghi một lần
     return s.u === 'v' && !auth2_() ? '' : s.u;
   } // mã phiên: không đếm lần sai (không đoán được)
-  var n = lfGet_(); if (n >= LF_MAX) { LOCKED_ = true; return ''; }
+  var lk = devOk_(dev) ? devKey_(dev) : 'g'; if (!lfTake_(lk)) { LOCKED_ = true; return ''; }
+  t = String(t).trim(); // mật khẩu luôn lưu dạng đã bỏ dấu cách hai đầu
   var a = auth_(), who = '';
   if (!(a.exp && Date.now() > a.exp) && passHit_(a, String(t))) {
     who = 'c';
     if (a.exp) props_().setProperty('auth', JSON.stringify({ salt: '', hash: '', def: true })); // mã một lần: dùng xong là bỏ
     else if (!a.k && !a.def) props_().setProperty('auth', JSON.stringify(passRec_(String(t), false)));
   } else { var v = auth2_(); if (passHit_(v, String(t))) { who = 'v'; if (!v.k) props_().setProperty('auth2', JSON.stringify(passRec_(String(t), false))); } }
-  if (who) { VIA_PASS_ = true; if (n) lfPut_(0); } else lfPut_(n + 1);
+  if (who) { VIA_PASS_ = true; lfClear_(lk); }
   return who;
 }
 function users_() {
@@ -246,7 +261,7 @@ function userSet_(b, me) {
 
 /* ---------- Cài đặt ---------- */
 function cats_() {
-  var P = props_(), raw = P.getProperty('cats');
+  var P = props_(), raw = bigGet_('cats');
   if (raw) {
     try {
       var c = JSON.parse(raw);
@@ -258,20 +273,20 @@ function cats_() {
             return list.slice(0, -1).concat(inv, list.slice(-1));
           };
           c = { chi: add(c.chi, DEF_CATS.chi), thu: add(c.thu, DEF_CATS.thu) };
-          P.setProperty('cats', JSON.stringify(c)); P.setProperty('catsV2', '1');
+          bigSet_('cats', JSON.stringify(c)); P.setProperty('catsV2', '1');
         }
         if (!P.getProperty('catsV3')) { // thêm mục Cà phê – trà sữa ngay sau Ăn uống
           if (!c.chi.some(function (x) { return /ca phe|cafe|coffee|tra sua/.test(normVN_(x)); })) {
             var ai = -1; c.chi.forEach(function (x, i) { if (ai < 0 && /an uong/.test(normVN_(x))) ai = i; });
             c.chi.splice(ai + 1, 0, 'Cà phê – trà sữa');
-            P.setProperty('cats', JSON.stringify(c));
+            bigSet_('cats', JSON.stringify(c));
           }
           P.setProperty('catsV3', '1');
         }
         if (!P.getProperty('catsV4')) { // sổ vay nợ: tiền lãi ghi vào mục "Lãi vay" (chi) / "Lãi cho vay" (thu)
           var ins = function (list, name, re) { if (list.some(function (x) { return re.test(normVN_(x)); })) return; var k = list.length && /khac/.test(normVN_(list[list.length - 1])) ? list.length - 1 : list.length; list.splice(k, 0, name); };
           ins(c.chi, 'Lãi vay', /lai vay/); ins(c.thu, 'Lãi cho vay', /lai cho vay/);
-          P.setProperty('cats', JSON.stringify(c)); P.setProperty('catsV4', '1');
+          bigSet_('cats', JSON.stringify(c)); P.setProperty('catsV4', '1');
         }
         return c;
       }
@@ -280,14 +295,15 @@ function cats_() {
   return DEF_CATS;
 }
 
+var CAT_MAX = 80, CAT_LEN = 60; // tối đa mỗi loại; vượt thì báo lỗi, không tự cắt
 function cleanList_(a, last) {
   var seen = {}, out = [];
   (a || []).forEach(function (s) {
-    s = String(s || '').replace(/\s+/g, ' ').replace(/\s*\/\s*/g, ' / ').trim().slice(0, 60);
+    s = String(s || '').replace(/\s+/g, ' ').replace(/\s*\/\s*/g, ' / ').trim().slice(0, CAT_LEN);
     if (s && !seen[s.toLowerCase()]) { seen[s.toLowerCase()] = 1; out.push(s); }
   });
   if (out.map(function (x) { return x.toLowerCase(); }).indexOf(last.toLowerCase()) < 0) out.push(last);
-  return out.slice(0, 40);
+  return out;
 }
 
 // ngân sách riêng từng người (chồng 'budget', vợ 'budget_v')
@@ -297,7 +313,7 @@ function projects_() { try { return JSON.parse(props_().getProperty('projects') 
 function balKey_() { return ME_ === 'v' ? 'bal_v' : 'bal'; }
 function bal_() { try { var b = JSON.parse(props_().getProperty(balKey_()) || 'null'); if (b) return b; } catch (e) {} return null; }
 function budget_() {
-  try { var b = JSON.parse(props_().getProperty(budKey_()) || 'null'); if (b) return b; } catch (e) {}
+  try { var b = JSON.parse(bigGet_(budKey_()) || 'null'); if (b) return b; } catch (e) {}
   return { total: 0, cats: {} };
 }
 
@@ -321,33 +337,47 @@ function uiSet_(ui) {
 }
 function dupNo_() { try { return JSON.parse(bigGet_('dupno') || '[]') || []; } catch (e) { return []; } }
 function cfgSet_(b) {
+  if (b.key !== undefined && !String(b.key || '').trim() && ME_ !== 'c') return { ok: false, error: 'Chỉ chủ sổ mới xoá được khoá đọc bill' };
+  var ml = null, k = b.key === undefined ? '' : String(b.key || '').replace(/\s+/g, '');
+  if (k) { ml = modelsFetch_(k); if (!ml.ok) return { ok: false, error: ml.error }; } // hỏi Google trước khi giữ khoá
+  return withLock_(function () { return cfgPut_(b, k, ml); }); // ghi xong mới đổi "đời" dữ liệu (withLock_) → máy khác không giữ cài đặt cũ
+}
+// đổi tên nhóm mục → ngân sách của cả hai người đi theo tên mới
+function budRen_(ren) {
+  ['budget', 'budget_v'].forEach(function (key) {
+    var u = null; try { u = JSON.parse(bigGet_(key) || 'null'); } catch (e) {} if (!u || !u.cats) return;
+    var c = {}, ch = false; Object.keys(u.cats).forEach(function (g) { var to = ren[g] ? String(ren[g]).trim().slice(0, CAT_LEN) : g; if (to !== g) ch = true; c[to] = (c[to] || 0) + u.cats[g]; });
+    if (ch) { u.cats = c; bigSet_(key, JSON.stringify(u)); }
+  });
+}
+function cfgPut_(b, k, m) {
   // số dư gốc tính từ sổ trên máy → sổ đã đổi từ lúc đó thì không nhận, kẻo số dư lệch
   if (b.bal && b.gen && b.gen !== gen_()) return { ok: false, stale: true, error: 'Sổ vừa có thay đổi từ máy khác. App đang tải lại, đợi vài giây rồi bấm Lưu lần nữa.' };
   var P = props_(), res = { ok: true };
-  bump_(); if (b.bal) res.gen = gen_();
+  if (b.cats) { // kiểm tra trước, không lưu dở dang
+    var c = { chi: cleanList_(b.cats.chi, 'Chi khác'), thu: cleanList_(b.cats.thu, 'Thu khác') };
+    if (Math.max(c.chi.length, c.thu.length) > CAT_MAX) return { ok: false, error: 'Tối đa ' + CAT_MAX + ' mục mỗi loại (tính cả mục con). Bớt mục rồi lưu lại, chưa thay đổi gì.' };
+  }
   // các cặp khoản người dùng đã xác nhận "không phải trùng" (Cài đặt → Kiểm tra khoản trùng): 'idA|idB', tối đa 1500 cặp
   if (b.dupNo) { var dn = dupNo_(); b.dupNo.forEach(function (k) { k = String(k || '').slice(0, 60); if (/^[^|]+\|[^|]+$/.test(k) && dn.indexOf(k) < 0) dn.push(k); }); bigSet_('dupno', JSON.stringify(dn.slice(-1500))); res.dupNo = dn.slice(-1500); }
   if (b.projects) { var pl = []; b.projects.forEach(function (n) { n = String(n || '').trim().slice(0, 60); if (n && pl.indexOf(n) < 0) pl.push(n); }); P.setProperty('projects', JSON.stringify(pl)); res.projects = pl; }
   if (b.bal) { var sg = function (v) { return Math.abs(numOf_(v)) * (/^\s*-/.test(String(v)) ? -1 : 1); }, bl = { tm: sg(b.bal.tm), nh: sg(b.bal.nh) }; /* số dư gốc có thể âm */ P.setProperty(balKey_(), JSON.stringify(bl)); res.bal = bl; }
   if (b.budget) {
     var cl = { total: Math.max(0, numOf_(b.budget.total)), cats: {} };
-    Object.keys(b.budget.cats || {}).slice(0, 40).forEach(function (k) {
-      var v = Math.max(0, numOf_(b.budget.cats[k])); if (v) cl.cats[String(k).slice(0, 40)] = v;
+    Object.keys(b.budget.cats || {}).slice(0, CAT_MAX).forEach(function (k) {
+      var v = Math.max(0, numOf_(b.budget.cats[k])); if (v) cl.cats[String(k).slice(0, CAT_LEN)] = v;
     });
-    P.setProperty(budKey_(), JSON.stringify(cl));
+    bigSet_(budKey_(), JSON.stringify(cl));
     res.budget = cl;
   }
   if (b.cats) {
-    var c = { chi: cleanList_(b.cats.chi, 'Chi khác'), thu: cleanList_(b.cats.thu, 'Thu khác') };
-    P.setProperty('cats', JSON.stringify(c));
+    bigSet_('cats', JSON.stringify(c));
     res.cats = c;
+    if (b.ren) { budRen_(b.ren); res.budget = budget_(); }
   }
   if (b.model !== undefined) P.setProperty('gemModel', String(b.model || '').trim());
   if (b.key !== undefined) {
-    var k = String(b.key || '').replace(/\s+/g, '');
     if (!k) { P.deleteProperty('gemKey'); P.deleteProperty('gemModels'); res.hasKey = false; return res; }
-    var m = modelsFetch_(k);
-    if (!m.ok) return { ok: false, error: m.error };
     P.setProperty('gemKey', k);
     P.setProperty('gemModels', JSON.stringify({ t: Date.now(), list: m.list }));
     res.hasKey = true;
@@ -506,8 +536,8 @@ function goneRun_() {
   if (ch) bigSet_('evCal', JSON.stringify(map));
   var g = goneGet_(); if (!g.length) return false;
   var cal = null; try { cal = evCal_(); } catch (e) {}
-  g = g.filter(function (x) { if (cal && calDel_(cal, x.i)) return false; x.k++; return true; });
-  bigSet_('evGone', JSON.stringify(g));
+  var dem = 0; g = g.filter(function (x) { if (dem >= 12) return true; dem++; if (cal && calDel_(cal, x.i)) return false; x.k++; return true; }); // mỗi lượt tối đa 12 nhắc để không giữ khoá lâu
+  g.sort(function (a, b) { return a.k - b.k; }); bigSet_('evGone', JSON.stringify(g)); // nhắc xoá mãi không được xuống cuối, không chặn nhắc khác
   return g.some(function (x) { return x.k < GONE_TRY; });
 }
 // tạo lại các lần nhắc của 1 sự kiện; trả '' hoặc lỗi
@@ -545,7 +575,7 @@ var CD_DAYS = 14; // giữ sẵn 2 tuần thông báo; hẹn giờ hằng ngày 
 function cdName_(ev, o) { return ev.cal === 'am' && ev.d === 1 && ev.m === 1 && /^tết/i.test(ev.n) ? 'Tết ' + AL.yearName(o.yr) : ev.n; }
 // budget: số lần thêm/xoá sự kiện lịch tối đa trong lần gọi này (mỗi lần ~0,5–1 giây). Lưu từ app chỉ làm vài ngày đầu
 // để trả lời nhanh; phần còn lại máy chủ làm tiếp sau 1 phút (cdTiep). CD_MORE_ = còn việc chưa làm.
-var CD_MORE_ = false;
+var CD_MORE_ = false, CD_HET_ = false, CD_LOI_ = false; // HET = hết lượt của lần gọi này; LOI = Google Calendar đang lỗi
 function cdSync_(ev, off, budget) {
   if (budget == null) budget = 1e9;
   var P = props_(), map = {}; try { map = JSON.parse(bigGet_('evCd') || '{}'); } catch (e) {}
@@ -556,15 +586,15 @@ function cdSync_(ev, off, budget) {
   have.forEach(function (x) {
     if (x.d < t) return; // đã qua: để trong lịch, thôi theo dõi
     if (o && x.o === o.iso && x.n === nm && x.f === 2) { keep.push(x); return; }
-    if (budget <= 0) { CD_MORE_ = true; keep.push({ i: x.i, d: x.d, o: '', n: '', x: 1 }); return; } // xoá sau
+    if (budget <= 0) { CD_MORE_ = CD_HET_ = true; keep.push({ i: x.i, d: x.d, o: '', n: '', x: 1, k: x.k || 0 }); return; } // xoá sau
     budget--;
-    if (!calDel_(cal, x.i)) { var k = (x.k || 0) + 1; keep.push({ i: x.i, d: x.d, o: '', n: '', x: 1, k: k }); if (k < GONE_TRY) CD_MORE_ = true; } // Google lỗi: giữ ID, thử lại sau
+    if (!calDel_(cal, x.i)) { var k = (x.k || 0) + 1; keep.push({ i: x.i, d: x.d, o: '', n: '', x: 1, k: k }); CD_LOI_ = true; if (k < GONE_TRY) CD_MORE_ = true; } // Google lỗi: giữ ID, thử lại sau
   });
   if (o) {
     var days = keep.filter(function (x) { return !x.x; }).map(function (x) { return x.d; }), last = addDaysIso_(t, CD_DAYS);
     for (var d = t; d < o.iso && d <= last; d = addDaysIso_(d, 1)) {
       if (days.indexOf(d) >= 0) continue;
-      if (budget <= 0) { CD_MORE_ = true; break; }
+      if (budget <= 0) { CD_MORE_ = CD_HET_ = true; break; }
       budget--;
       var left = isoDiff_(d, o.iso), p = d.split('-'), st = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 1, 0));
       var e2 = cal.createEvent(left + ' ngày nữa · ' + nm, st, new Date(st.getTime() + 15 * 60000), { location: cdWhen_(o.iso), description: nm + ' – ' + cdWhen_(o.iso) + '\nMỗi ngày qua số ngày giảm 1. (Đếm ngược từ app Thu chi gia đình)' });
@@ -587,11 +617,38 @@ function cdAll_() {
 // Hẹn vào lichTuDong chứ không vào cdTiep: NapMayChu.gs chỉ mở ra lichTuDong, Google không tìm thấy cdTiep thì lần hẹn bị hỏng.
 function cdHenBo_() { var P = props_(), id = P.getProperty('cdTrg'); ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'cdTiep' || id && t.getUniqueId() === id) ScriptApp.deleteTrigger(t); }); if (id) P.deleteProperty('cdTrg'); }
 function cdHen_() { cdHenBo_(); props_().setProperty('cdTrg', ScriptApp.newTrigger('lichTuDong').timeBased().after(60 * 1000).create().getUniqueId()); }
-function cdTiep() {
-  cdHenBo_();
-  var on = props_().getProperty('calOn') === '1', t0 = Date.now(), n = 0; CD_MORE_ = goneRun_();
-  cdAll_().forEach(function (ev) { if (Date.now() - t0 < 240000) n += cdSync_(ev, !ev.cd || !on, 150); else CD_MORE_ = true; });
-  if (CD_MORE_) cdHen_();
+// Việc chạy theo giờ dùng CHUNG khoá với lệnh lưu / xoá ngày từ app, nhưng chỉ giữ khoá từng đoạn ngắn (một ngày, vài nhắc) rồi nhả:
+// trước đây chạy ngoài khoá nên sửa ngày đúng lúc đó thì danh sách nhắc bị ghi đè → nhắc thừa không ai xoá.
+function khoa_(fn) { var lock = LockService.getScriptLock(); try { lock.waitLock(30000); } catch (e) { lock.waitLock(30000); } try { return fn(); } finally { lock.releaseLock(); } }
+function calOnP_() { return props_().getProperty('calOn') === '1'; }
+function cdTiep() { return lichChay_(false); }
+function lichChay_(giaHan) {
+  var t0 = Date.now(), n = 0, more = false, gio = function () { return Date.now() - t0 < 240000; };
+  khoa_(cdHenBo_);
+  if (giaHan) khoa_(events_).forEach(function (e0) { // luôn giữ đủ các lần sắp tới của mỗi ngày; đọc lại ngày đó và danh sách nhắc TRONG khoá
+    if (!gio()) { more = true; return; }
+    khoa_(function () {
+      var ev = events_().filter(function (x) { return x.id === e0.id; })[0]; if (!ev || !calOnP_()) return;
+      var map = {}; try { map = JSON.parse(bigGet_('evCal') || '{}'); } catch (e) {}
+      var cal = evCal_(), t = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd'), m0 = n;
+      var have = (map[ev.id] || []).filter(function (x) { return x.d && x.d >= t; }), days = have.map(function (x) { return x.d; });
+      evOccs_(ev, CAL_YEARS).forEach(function (o) { if (days.indexOf(o.iso) < 0) { have.push(calMake_(cal, ev, o)); n++; } });
+      if (n > m0 || have.length !== (map[ev.id] || []).length) { map[ev.id] = have; bigSet_('evCal', JSON.stringify(map)); } // lần đã qua để lại trong lịch, chỉ bỏ khỏi danh sách theo dõi
+    });
+  });
+  if (khoa_(goneRun_)) more = true;
+  khoa_(cdAll_).forEach(function (e0) {
+    for (var i = 0; i < 12; i++) {
+      if (!gio()) { more = true; return; }
+      var tiep = khoa_(function () {
+        var ev = events_().filter(function (x) { return x.id === e0.id; })[0] || { id: e0.id, cd: 0 };
+        CD_MORE_ = CD_HET_ = CD_LOI_ = false; n += cdSync_(ev, !ev.cd || !calOnP_(), 4); if (CD_MORE_ && !CD_HET_ || CD_LOI_) more = true; return CD_HET_ && !CD_LOI_;
+      });
+      if (!tiep) return;
+    }
+    more = true;
+  });
+  if (more) { try { khoa_(cdHen_); } catch (e) {} }
   return n;
 }
 // "Thứ Bảy, 30/01/2027 (23/12 âm)" – giống dòng dưới thẻ đếm ngược trong app
@@ -603,23 +660,7 @@ function addDaysIso_(iso, k) { var p = iso.split('-'), x = new Date(Date.UTC(+p[
 function isoDiff_(a, b) { var A = a.split('-'), B = b.split('-'); return Math.round((Date.UTC(+B[0], +B[1] - 1, +B[2]) - Date.UTC(+A[0], +A[1] - 1, +A[2])) / 864e5); }
 
 // Tự gia hạn: chạy hằng ngày (trigger), luôn giữ đủ 5 lần sắp tới cho mọi ngày giỗ → năm nào cũng có nhắc
-function lichTuDong() {
-  var P = props_();
-  if (P.getProperty('calOn') !== '1') return cdTiep(); // đã tắt nhắc: chỉ còn việc xoá nốt
-  cdHenBo_();
-  var map = {}; try { map = JSON.parse(bigGet_('evCal') || '{}'); } catch (e) {}
-  var cal = evCal_(), t = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd'), n = 0;
-  events_().forEach(function (ev) {
-    var have = (map[ev.id] || []).filter(function (x) { return x.d && x.d >= t; }), days = have.map(function (x) { return x.d; });
-    evOccs_(ev, CAL_YEARS).forEach(function (o) { if (days.indexOf(o.iso) < 0) { have.push(calMake_(cal, ev, o)); n++; } });
-    map[ev.id] = have; // lần đã qua để lại trong lịch, chỉ bỏ khỏi danh sách theo dõi
-  });
-  bigSet_('evCal', JSON.stringify(map));
-  CD_MORE_ = goneRun_(); var t1 = Date.now();
-  cdAll_().forEach(function (ev) { if (Date.now() - t1 < 200000) n += cdSync_(ev, !ev.cd); else CD_MORE_ = true; });
-  if (CD_MORE_) { try { cdHen_(); } catch (e) {} }
-  return n;
-}
+function lichTuDong() { return lichChay_(calOnP_()); } // đã tắt nhắc: chỉ còn việc xoá nốt
 function calTrigger_(on) {
   var hen = props_().getProperty('cdTrg'); // giữ lần hẹn 1 phút đang chờ
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'lichTuDong' && t.getUniqueId() !== hen) ScriptApp.deleteTrigger(t); });
@@ -707,6 +748,13 @@ function photoList_(known) {
   var res = { ok: true, photos: out, dir: dir.getId(), pgen: pgen_() };
   try { if (c) c.put(key, JSON.stringify(res), 600); } catch (e) {}
   return res;
+}
+// Đọc lại thư mục thật: ảnh bỏ thẳng vào Drive (hoặc xoá trên Drive) mà app chưa biết → đổi mã ảnh để mọi máy cùng tải lại
+function photoFresh_(known) {
+  var c = cache_(), g = pgen_(); if (c) c.remove('photos:' + g);
+  var r = photoList_(''), sig = hash_('ph', JSON.stringify(r.photos));
+  if (sig !== props_().getProperty('phSig')) khoa_(function () { props_().setProperty('phSig', sig); props_().setProperty('pgen', Date.now().toString(36) + Math.random().toString(36).slice(2, 5)); });
+  r.pgen = pgen_(); return known && known === r.pgen ? { ok: true, same: true, pgen: known, dir: r.dir } : r;
 }
 // Chỉ đụng tới ảnh NẰM TRONG thư mục "Ảnh gia đình" (dùng chung cho xem, sửa, xoá) – máy chủ có quyền cả Drive nên phải tự chặn
 function phFile_(id) {
@@ -1099,12 +1147,13 @@ function add_(rows) {
     // was: các nội dung mà CHÍNH máy này đã gửi (hoặc người dùng đã xem và chọn ghi đè). Sổ đúng bằng một trong số đó → là bản sửa của mình, ghi tiếp;
     // khác → máy khác đã sửa, không ghi đè, trả bản hiện có để người dùng chọn.
     var own = (Array.isArray(o.was) ? o.was.slice(0, 12) : []).some(function (w) { return w && !rowErr_(Object.assign({}, w, { id: id })) && rowOut_(rowIn_(Object.assign({}, w, { id: id })), tz).rv === cur.rv; });
-    if (own) { x.st = 'upd'; x.row[8] = x.raw[8] || x.row[8]; if (x.raw[11]) x.row[11] = x.raw[11]; x.out = rowOut_(x.row, tz); x.rv = x.out.rv; return; }
+    if (own) { x.st = 'upd'; x.row[8] = x.raw[8] || x.row[8]; if (x.raw[9]) x.row[9] = x.raw[9]; if (x.raw[11]) x.row[11] = x.raw[11]; x.out = rowOut_(x.row, tz); x.rv = x.out.rv; return; }
     x.st = 'conflict'; x.error = 'Khoản này vừa được sửa ở máy khác'; x.cur = cur;
   });
   res.forEach(function (x) { // vợ chồng: phải đủ hai vế đối ứng; ngoài ra ai ghi mang tên người đó
     if (!x.out || x.st === 'err') return;
     if (isVC_(x.out)) { var q = by[pairId_(x.id)]; if (!q || !q.out || !mirror_(x.out, q.out)) { x.st = 'err'; x.error = 'Khoản vợ chồng thiếu hoặc lệch vế của người kia'; } }
+    else if (x.st === 'new' && x.out.u !== ME_ && rows[x.i].kp && editAll_() && (tomb = tomb || tomb_())[String(rows[x.i].kp)]) x.kp = 1; // Hoàn tác: khoản vừa xoá (kp = mã cũ) giữ đúng tên người ghi
     else if (x.out.u !== ME_ || x.old && x.old.u !== ME_) { x.st = 'err'; x.error = 'Không ghi thay người kia được'; }
   });
   // nhóm nghiệp vụ: cùng g, cặp vợ chồng, hoặc một dòng lẻ
@@ -1130,6 +1179,7 @@ function add_(rows) {
     if (put.length) putRows_(sh, sh.getLastRow() + 1, put.map(function (x) { return x.row; }));
   };
   if (ups.length + (put.length ? 1 : 0) > 1) walRun_('mix', ups.map(function (x) { return [x.id, x.raw, x.row]; }).concat(put.map(function (x) { return [x.id, null, x.row]; })), ghi); else ghi();
+  var kp = put.filter(function (x) { return x.kp; }); if (kp.length) logE_('Khôi phục khoản đã xoá', kp.map(function (x) { return [x.out, x.out]; }));
   if (ups.length) logE_('Sửa (gửi lại từ hàng chờ)', ups.map(function (x) { return [x.old, x.out]; }));
   var bad = res.filter(function (x) { return x.st === 'err' || x.st === 'conflict'; });
   var r = { ok: !bad.length, ids: res.filter(function (x) { return /^(new|dup|upd)$/.test(x.st); }).map(function (x) { return x.id; }),
@@ -1159,7 +1209,7 @@ function updMany_(list) {
       return;
     }
     var v = rowIn_(o);
-    v[8] = old[8] || v[8]; if (old[11]) v[11] = old[11]; if (o.g === undefined) v[14] = old[14]; if (o.l === undefined) v[15] = old[15]; // giữ nguồn ban đầu, người ghi, nhóm
+    v[8] = old[8] || v[8]; if (old[9]) v[9] = old[9]; if (old[11]) v[11] = old[11]; if (o.g === undefined) v[14] = old[14]; if (o.l === undefined) v[15] = old[15]; // giữ nguồn ban đầu, thời gian nhập, người ghi, nhóm (lúc sửa nằm ở NHẬT KÝ SỬA)
     if (o.rv && o.rv !== cur.rv) { conf.push(cur); return; }
     var nw = rowOut_(v, tz), nc = Object.assign({}, nw, { c: cur.c }), only = cur.t !== 'no' && nw.t !== 'no' && rvOf_(nc) === cur.rv; // chỉ đổi tên mục (sửa danh mục) thì ai cũng được
     if (isVC_(cur) || isVC_(nw)) {
@@ -1472,7 +1522,8 @@ function parseGem_(txt, cats, today) {
       var tail = want.split(' / ').pop();
       for (var q = 0; q < ll.length && mi < 0; q++) if (ll[q].split(' / ').pop() === tail) mi = q;
     }
-    var d = billDateFix_(isoOf_(g.ngay, 'Asia/Ho_Chi_Minh'), today); if (d && !isoOk_(d)) d = '';
+    var d0 = isoOf_(g.ngay, 'Asia/Ho_Chi_Minh'), d = billDateFix_(d0, today); if (d && !isoOk_(d)) d = '';
+    var dk = d && d !== d0 && d0 <= today ? d0 : ''; // ngày in trên bill trước khi đảo ngày / tháng → app hỏi người dùng chọn
     if (d > today) { // đoán năm sai → lùi một năm
       var y = +d.slice(0, 4) - 1; d = y + d.slice(4);
       if (d > today || !isoOk_(d)) d = '';
@@ -1483,7 +1534,7 @@ function parseGem_(txt, cats, today) {
     }).filter(function (x) { return x.ten; });
     var w = t === 'ck' ? (/nop/i.test(g.loai) ? 'tm' : 'nh') : /mat|cash/i.test(g.nguon) ? 'tm' : 'nh'; // không phải tiền mặt → ngân hàng; chuyển: w = ví bị trừ
     return {
-      t: t, d: d, a: Math.abs(numOf_(g.tien)), w: w,
+      t: t, d: d, dk: dk, a: Math.abs(numOf_(g.tien)), w: w,
       c: t === 'ck' ? (w === 'tm' ? 'Nộp tiền vào ngân hàng' : 'Rút tiền mặt') : mi >= 0 ? list[mi] : list[list.length - 1],
       p: String(g.noi || '').slice(0, 120),
       n: String(g.noidung || '').slice(0, 300),
@@ -1516,16 +1567,23 @@ function datLaiMatKhau() {
   for (var i = 0; i < 12; i++) m += (i && i % 4 === 0 ? '-' : '') + A.charAt(parseInt(h.substr(i * 4, 4), 16) % A.length);
   var r = passRec_(m, true); r.exp = Date.now() + 30 * 6e4;
   props_().setProperty('auth', JSON.stringify(r));
-  sessDrop_('c'); lfPut_(0); // đăng xuất mọi máy của chủ sổ, bỏ khoá tạm do nhập sai nhiều lần
+  sessDrop_('c'); lfClear_(); // đăng xuất mọi máy của chủ sổ, bỏ khoá tạm do nhập sai nhiều lần
   Logger.log('MÃ ĐĂNG NHẬP MỘT LẦN của chủ sổ: ' + m + '  (dùng trong 30 phút, chỉ một lần; mật khẩu của người kia giữ nguyên)');
 }
 
 // Liệt kê các nhắc từ hôm nay trở đi trong lịch của app mà app không còn theo dõi (nghi thừa). CHỈ LIỆT KÊ, không xoá.
-function lichThua_() {
+function lichThua_() { return lichThuaE_().map(function (e) { return Utilities.formatDate(e.getStartTime(), 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy') + ' – ' + e.getTitle(); }); }
+// Xoá các nhắc thừa DO APP TẠO (có dòng "từ app Thu chi gia đình" trong mô tả). Sự kiện người dùng tự thêm vào lịch này thì giữ. Mỗi lần tối đa 20.
+function lichDon_() {
+  if (!props_().getProperty('calId')) return { ok: true, n: 0, con: 0 };
+  var L = lichThuaE_().filter(function (e) { return /từ app Thu chi gia đình/.test(e.getDescription() || ''); }), n = 0;
+  L.slice(0, 20).forEach(function (e) { try { e.deleteEvent(); n++; } catch (er) {} });
+  return { ok: true, n: n, con: L.length - n };
+}
+function lichThuaE_() {
   var co = {}, m = {}; ['evCal', 'evCd'].forEach(function (k) { try { m = JSON.parse(bigGet_(k) || '{}'); } catch (e) { m = {}; } Object.keys(m).forEach(function (e) { m[e].forEach(function (x) { co[x.i || x] = 1; }); }); });
   goneGet_().forEach(function (x) { co[x.i] = 1; });
-  var a = new Date(), L = evCal_().getEvents(a, new Date(a.getTime() + 6 * 366 * 864e5)).filter(function (e) { return !co[e.getId()]; });
-  return L.map(function (e) { return Utilities.formatDate(e.getStartTime(), 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy') + ' – ' + e.getTitle(); });
+  var a = new Date(); return evCal_().getEvents(a, new Date(a.getTime() + 6 * 366 * 864e5)).filter(function (e) { return !co[e.getId()]; });
 }
 
 // Soát sổ (Cài đặt → Soát sổ): CHỈ ĐỌC. Liệt kê những chỗ cần người xem, kèm tổng để đối chiếu trước / sau khi nâng cấp.
