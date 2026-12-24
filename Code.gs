@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
  */
 
-var VER = '24/12/2026-b'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '24/12/2026-c'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án', 'Nhóm giao dịch', 'Thuộc khoản vay'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -87,6 +87,7 @@ function handle_(b) {
 }
 
 function withLock_(fn) {
+  propsMoi_();
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   // có lỗi giữa chừng vẫn đổi "đời" dữ liệu để mọi máy đọc lại sổ
@@ -113,7 +114,20 @@ function bump_() { props_().setProperty('gen', Date.now().toString(36) + Math.ra
 function onEdit() { try { bump_(); } catch (e) {} }
 
 /* ---------- Mật khẩu ---------- */
-function props_() { return PropertiesService.getScriptProperties(); }
+// Mỗi lần đọc một Thuộc tính là một lần gọi Google. Khi app chỉ hỏi sổ (list), chụp TẤT CẢ một lần rồi đọc từ bản chụp.
+// Ghi vẫn đi thẳng xuống Google. Vào khoá nào cũng bỏ bản chụp (propsMoi_) để luôn đọc – sửa – ghi trên số mới nhất.
+var PS_ = null;
+function props_() { return PS_ || PropertiesService.getScriptProperties(); }
+function propsChup_() {
+  var P = PropertiesService.getScriptProperties(), m = P.getProperties();
+  PS_ = {
+    getProperty: function (k) { return Object.prototype.hasOwnProperty.call(m, k) ? m[k] : null; },
+    getProperties: function () { var o = {}; Object.keys(m).forEach(function (k) { o[k] = m[k]; }); return o; },
+    setProperty: function (k, v) { P.setProperty(k, v); m[k] = String(v); return this; },
+    deleteProperty: function (k) { P.deleteProperty(k); delete m[k]; return this; }
+  };
+}
+function propsMoi_() { PS_ = null; }
 
 function hash_(salt, p) {
   return Utilities.base64Encode(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, salt + '|' + p, Utilities.Charset.UTF_8));
@@ -619,7 +633,7 @@ function cdHenBo_() { var P = props_(), id = P.getProperty('cdTrg'); ScriptApp.g
 function cdHen_() { cdHenBo_(); props_().setProperty('cdTrg', ScriptApp.newTrigger('lichTuDong').timeBased().after(60 * 1000).create().getUniqueId()); }
 // Việc chạy theo giờ dùng CHUNG khoá với lệnh lưu / xoá ngày từ app, nhưng chỉ giữ khoá từng đoạn ngắn (một ngày, vài nhắc) rồi nhả:
 // trước đây chạy ngoài khoá nên sửa ngày đúng lúc đó thì danh sách nhắc bị ghi đè → nhắc thừa không ai xoá.
-function khoa_(fn) { var lock = LockService.getScriptLock(); try { lock.waitLock(30000); } catch (e) { lock.waitLock(30000); } try { return fn(); } finally { lock.releaseLock(); } }
+function khoa_(fn) { propsMoi_(); var lock = LockService.getScriptLock(); try { lock.waitLock(30000); } catch (e) { lock.waitLock(30000); } try { return fn(); } finally { lock.releaseLock(); } }
 function calOnP_() { return props_().getProperty('calOn') === '1'; }
 function cdTiep() { return lichChay_(false); }
 function lichChay_(giaHan) {
@@ -920,6 +934,10 @@ function rowIn_(o) {
 }
 
 function list_(gen, nr) {
+  propsChup_();
+  try { return listDoc_(gen, nr); } finally { propsMoi_(); }
+}
+function listDoc_(gen, nr) {
   if (props_().getProperty('wal')) withLock_(function () {}); // lần ghi trước dở dang → khôi phục rồi mới đọc
   // nr (máy gửi kèm mỗi phút): số dòng Sheet đã thấy; khác → có người thêm / xoá dòng ngoài app, đọc lại dù gen đứng yên
   if (nr && gen === gen_() && sheet_().getLastRow() !== +nr) bump_();
@@ -929,7 +947,8 @@ function list_(gen, nr) {
   // → máy hỏi sẽ tải lại lần sau, và không cất sổ cũ dưới gen mới (trước: khoản vừa ghi "biến mất" tới lần ghi sau).
   if (props_().getProperty('cdGop') !== '1') { props_().setProperty('cdGop', '1'); if (calOnP_()) { try { khoa_(cdHen_); } catch (e) {} } } // vừa lên bản gộp thông báo: đổi ngay sau 1 phút
   var g = gen_(), nrow = sheet_().getLastRow(), key = g + ':' + nrow, rows = rowsCached_(key);
-  if (!rows) { rows = rowsRead_(); if (gen_() === g) rowsPut_(key, rows); }
+  if (!rows) { propsMoi_(); rows = rowsRead_(); if (gen_() === g) rowsPut_(key, rows); } // so gen với số THẬT, không phải bản chụp
+  if (!PS_) propsChup_();
   return {
     ok: true, gen: g, nr: nrow, rows: rows, me: ME_, users: users_(), cats: cats_(), budget: budget_(), bal: bal_(), projects: projects_(), dupNo: dupNo_(), ui: ui_(), pgen: pgen_(), events: events_(), calOn: props_().getProperty('calOn') === '1', ver: VER,
     hasKey: !!props_().getProperty('gemKey'),

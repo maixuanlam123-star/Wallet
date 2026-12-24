@@ -1139,7 +1139,7 @@ var AL = (function () {
 /*@@ js/app/00-dau.js @@*/
 (function () {
   'use strict';
-  var VER = '24/12/2026-b';
+  var VER = '24/12/2026-c';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -4526,8 +4526,15 @@ var NOQT = (function () {
   var VCK = 0;
   function chkVer() {
     if (window.DEMO || location.protocol !== 'https:' && location.hostname !== 'localhost' || Date.now() - VCK < 60000) return; VCK = Date.now();
-    fetch('./index.html?nv=' + Date.now(), { cache: 'no-store' }).then(function (r) { return r.ok ? r.text() : ''; }).then(function (t) {
-      var m = /var VER = '([^']+)'/.exec(t || ''); if (!m || m[1] === VER) return;
+    // hỏi "dấu" (ETag) của file trước, chỉ vài trăm byte; dấu y như lần trước đã xem với đúng bản này → khỏi tải cả file (~120 KB)
+    var u = function () { return './index.html?nv=' + Date.now(); }, dau = function (r) { return r && r.ok ? String(r.headers.get('etag') || '').replace(/^W\//, '') : ''; }, tag = '';
+    var cu = ''; try { cu = localStorage.getItem('thu-chi-gd-etag') || ''; } catch (e) {}
+    fetch(u(), { method: 'HEAD', cache: 'no-store' }).then(dau).catch(function () { return ''; }).then(function (d) {
+      if (d && cu === VER + '|' + d) return null;
+      return fetch(u(), { cache: 'no-store' }).then(function (r) { tag = dau(r); return r.ok ? r.text() : ''; });
+    }).then(function (t) {
+      var m = /var VER = '([^']+)'/.exec(t || ''); if (!m) return;
+      if (m[1] === VER) { if (tag) try { localStorage.setItem('thu-chi-gd-etag', VER + '|' + tag); } catch (e) {} return; }
       var hd = { headers: { 'Content-Type': 'text/html; charset=utf-8' } }, base = new URL('./', location.href).href;
       var put = window.caches ? caches.open(SW_CACHE).then(function (c) { return Promise.all([c.put(base, new Response(t, hd)), c.put(base + 'index.html', new Response(t, hd))]); }).catch(function () {}) : Promise.resolve();
       put.then(function () {
