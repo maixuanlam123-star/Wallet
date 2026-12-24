@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
  */
 
-var VER = '24/12/2026-d'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '24/12/2026-e'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án', 'Nhóm giao dịch', 'Thuộc khoản vay'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -1329,7 +1329,8 @@ function placeHistory_() {
   });
   return map;
 }
-function smartCat_(items, cats) {
+// nh = app mới tự tra "các lần trước" trên sổ có sẵn trong máy → máy chủ khỏi mở Sheet, trả lời nhanh hơn
+function smartCat_(items, cats, nh) {
   var hist = null;
   items.forEach(function (it) {
     it.n = cleanTxt_(it.n); it.p = cleanTxt_(it.p);
@@ -1339,7 +1340,7 @@ function smartCat_(items, cats) {
     if (!it.n || normVN_(it.n) === normVN_(it.p)) it.n = (b && KIND_LBL[b.k] ? KIND_LBL[b.k] + ' ' : '') + (it.p || '');
     if (b && /MoMo\)$/.test(b.n)) it.n = 'Đi xe Grab / Xanh SM (trả qua MoMo)'; // thẻ "TAI MOMO HO CHI MINH" = đi xe trả qua MoMo
     else if (/\b(gd|appcode|so the|ma gd)\b/.test(normVN_(it.n)) || /^[A-Z0-9 .\/:-]{20,}$/.test(it.n || '')) it.n = it.p ? 'Thanh toán tại ' + it.p : it.n;
-    if (!hist) hist = placeHistory_();
+    if (!hist) hist = nh ? {} : placeHistory_();
     var key = b ? 'b:' + b.n : 'p:' + normVN_(it.p), h = it.p && hist[key], best = '';
     if (h) Object.keys(h).forEach(function (c) { if (cats.chi.indexOf(c) >= 0 && (!best || h[c] > h[best])) best = c; });
     if (best) { it.c = best; it.why = 'theo các lần trước ở ' + it.p; return; }
@@ -1454,17 +1455,18 @@ function billLimit_() {
   q[ME_] = (q[ME_] || 0) + 1; q.k++; P.setProperty('billN', JSON.stringify(q)); return '';
 }
 
-function bill_(b) {
+// đọc cài đặt từ một bản chụp (1 lần gọi Google thay vì hơn 10), như lệnh list
+function bill_(b) { propsChup_(); try { return billDoc_(b); } finally { propsMoi_(); } }
+function billDoc_(b) {
   var key = props_().getProperty('gemKey');
   if (!key) return { ok: false, needKey: true, error: 'Chưa có khoá Gemini – vào Menu → Khoá đọc bill' };
   if (!b.img) return { ok: false, error: 'Không có ảnh' };
   if (String(b.img).length > 13e6) return { ok: false, error: 'Tệp quá lớn (tối đa 9 MB)' };
   if (!/^(image\/(jpeg|png|webp|gif|heic|heif)|application\/pdf)$/.test(b.mime || 'image/jpeg')) return { ok: false, error: 'Chỉ đọc được ảnh hoặc PDF' };
   // cùng một ảnh vừa đọc trong 6 giờ → trả ngay kết quả cũ, không tốn lượt Gemini
-  var CB = cache_(), hk = 'bl_' + hash_('bill', (b.mode || '') + '|' + JSON.stringify(cats_()) + '|' + b.img), hit = CB && CB.get(hk);
+  var cats = cats_(), CB = cache_(), hk = 'bl_' + hash_('bill', (b.nh ? 'nh' : '') + (b.mode || '') + '|' + JSON.stringify(cats) + '|' + b.img), hit = CB && CB.get(hk);
   if (hit) { try { hit = JSON.parse(hit); hit.cu = 1; hit.ms = 0; return hit; } catch (e) {} }
   var lim = billLimit_(); if (lim) return { ok: false, busy: true, error: lim };
-  var cats = cats_();
   var today = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
   var body = {
     contents: [{ role: 'user', parts: [
@@ -1501,7 +1503,7 @@ function bill_(b) {
     if (code === 200) {
       var out = parseGem_(txt, cats, today);
       if (out && !out.items.length && /lite/.test(m) && i < models.length - 1) { empty = out; continue; } // Lite không thấy gì → đọc lại bằng Flash
-      if (out) { smartCat_(out.items, cats); out.ok = true; out.model = m; out.ms = Date.now() - t0; if (out.items.length && CB) { try { CB.put(hk, JSON.stringify(out), 21600); } catch (e) {} } return out; }
+      if (out) { out.gm = Date.now() - t0; smartCat_(out.items, cats, b.nh); out.ok = true; out.model = m; out.ms = Date.now() - t0; if (out.items.length && CB) { try { CB.put(hk, JSON.stringify(out), 21600); } catch (e) {} } return out; }
       lastErr = 'Gemini trả về dữ liệu không đọc được';
       continue;
     }

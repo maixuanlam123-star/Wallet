@@ -232,7 +232,7 @@ h2.sec button{border:0;background:none;color:var(--pri);font-weight:600;font-siz
 .q .st{font-size:14px;color:var(--mut);padding-right:32px}
 .q .it+.it{border-top:1px solid var(--line);padding-top:8px;margin-top:8px}
 .q .row1{display:flex;justify-content:space-between;gap:8px;font-weight:600}
-.q .it:first-child .row1{padding-right:32px}
+.q .x+.it .row1{padding-right:32px}
 .q .meta{font-size:12.5px;color:var(--mut)}
 .q .btns{display:flex;gap:6px;margin-top:8px;flex-wrap:wrap;align-items:center}
 .sb{border:0;background:var(--soft);border-radius:11px;padding:6px 13px;font-size:13.5px;font-weight:600;color:var(--ink2)}
@@ -1139,7 +1139,7 @@ var AL = (function () {
 /*@@ js/app/00-dau.js @@*/
 (function () {
   'use strict';
-  var VER = '24/12/2026-d';
+  var VER = '24/12/2026-e';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -3783,13 +3783,13 @@ var NOQT = (function () {
   function monText(mon) { return (mon || []).map(function (m) { return '• ' + m.ten + (m.sl > 1 ? ' ×' + String(m.sl).replace('.', ',') : '') + (m.tien ? ': ' + fmt(m.tien) : ''); }).join('\n'); }
   // trùng: cùng ngày + số tiền, hoặc cùng nơi + số tiền lệch ≤ 3 ngày / ngày đảo ngược (sameTx)
   function findDup(r, extra) { return MY().concat(MYM(), extra || []).find(function (x) { return x !== r && x.t === r.t && x.a === r.a && (x.d === r.d || sameTx(x, r)); }); }
-  // Gửi ảnh cho máy chủ. Quá 12 giây chưa xong (model đang nghẽn) → gửi thêm một lần bằng model khác, bên nào xong trước dùng bên đó.
-  var BILL_WAIT = 12000, BILL_MAX = 75000;
+  // Gửi ảnh cho máy chủ. Quá 7 giây chưa xong (model đang nghẽn) → gửi thêm một lần bằng model khác, bên nào xong trước dùng bên đó.
+  var BILL_WAIT = 7000, BILL_MAX = 75000;
   function billRead(img, q) {
     return new Promise(function (ok) {
       var n = 0, last = null, end = false, t1 = 0, t2 = 0, fin = function (j) { if (end) return; end = true; clearTimeout(t1); clearTimeout(t2); ok(j); };
       var go = function (alt) {
-        n++; callScript({ action: 'bill', img: img.b64, mime: img.mime, mode: readMode(), alt: alt ? 1 : 0 }).catch(function (e) { return { ok: false, error: netErr(e) }; }).then(function (j) {
+        n++; callScript({ action: 'bill', img: img.b64, mime: img.mime, mode: readMode(), alt: alt ? 1 : 0, nh: 1 }).catch(function (e) { return { ok: false, error: netErr(e) }; }).then(function (j) {
           n--; if (j && (j.ok || j.needKey)) return fin(j); last = j || last; if (!n) fin(last);
         });
       };
@@ -3835,6 +3835,19 @@ var NOQT = (function () {
       });
     }).catch(function () {}).then(function () { BREADY = true; billSave(); });
   }
+  // tên người nhận / chuyển trên bill là vợ (chồng) hay chính người đang ghi: 'kia' / 'minh' / ''
+  function tenVC(p) {
+    var co = function (k) { var t = norm(S.users && S.users[k] || ''); return t.length > 1 && !/^(vo|chong)$/.test(t) && (' ' + norm(p) + ' ').indexOf(' ' + t + ' ') >= 0; };
+    return !p ? '' : co(S.me === 'c' ? 'v' : 'c') ? 'kia' : co(S.me) ? 'minh' : '';
+  }
+  // mục hay dùng nhất ở nơi này trong các lần trước (tra trên sổ có sẵn trong máy); tên vợ / chồng không phải nơi mua nên không suy mục
+  function lanTruoc(p, n) {
+    if (!p || tenVC(p)) return '';
+    var key = function (p, n) { var b = brandPick(p, n); return b ? 'b:' + b.n : 'p:' + normB(p); }, k = key(p, n), cnt = {}, best = '';
+    S.rows.forEach(function (r) { if (r.p && r.t === 'chi' && key(r.p, r.n) === k) cnt[r.c] = (cnt[r.c] || 0) + 1; });
+    Object.keys(cnt).forEach(function (c) { if (S.cats.chi.indexOf(c) >= 0 && (!best || cnt[c] > cnt[best])) best = c; });
+    return best;
+  }
   function readOne(q) {
     q.st = 'read'; q.msg = ''; q.t0 = Date.now(); q.phase = 'Đang thu nhỏ ảnh…'; renderQueue();
     return shrink(q.file).then(function (img) {
@@ -3847,6 +3860,7 @@ var NOQT = (function () {
       if (!j.items.length) { q.st = 'err'; q.msg = 'Không thấy số tiền trên ảnh' + (j.note ? ': ' + j.note : ''); q.noRetry = true; renderQueue(); return; }
       var batch = [];
       q.items = j.items.map(function (g) {
+        var cu = g.t === 'chi' && lanTruoc(g.p, g.n), vc = tenVC(g.p); if (cu) { g.c = cu; g.why = 'theo các lần trước ở ' + g.p; }
         var r = { id: newId(), d: g.d || todayVN(), t: g.t, c: g.c, a: g.a, n: g.n || g.p || g.c, p: g.p, x: monText(g.mon), s: 'bill', w: g.w || 'nh', _why: g.why || '' };
         var it = { r: r, guess: !g.d, dup: findDup(r, batch), why: [] };
         // tự ghi chỉ khi người dùng tắt "Xem lại bill" VÀ không có chỗ nào phải đoán
@@ -3854,8 +3868,8 @@ var NOQT = (function () {
         if (g.wq) it.why.push('Ảnh không cho biết trả bằng ví nào, tạm lấy Ngân hàng');
         if (g.t === 'ck') it.why.push('Chuyển giữa tiền mặt và ngân hàng');
         if (/\b(vay|muon|tra no|thu no|hoan tien|hoan lai|refund|tra gop)\b/.test(norm(r.n + ' ' + r.p))) it.why.push('Có thể là vay nợ hoặc hoàn tiền');
-        var nk = norm(S.users && S.users[S.me === 'c' ? 'v' : 'c'] || ''); // người nhận / chuyển mang tên vợ (chồng): chưa chắc là chi tiêu
-        if (nk.length > 1 && !/^(vo|chong)$/.test(nk) && (' ' + norm(r.p) + ' ').indexOf(' ' + nk + ' ') >= 0) it.why.push('Chuyển giữa hai vợ chồng, có thể không phải chi tiêu');
+        if (vc === 'kia') it.why.push('Chuyển giữa hai vợ chồng, có thể không phải chi tiêu');
+        if (vc === 'minh') it.why.push('Nơi nhận đang là tên của chính ' + S.users[S.me] + ', xem lại nơi nhận và mục');
         if (r.t !== 'ck' && /khac$/.test(norm(r.c))) it.why.push('Chưa rõ mục');
         if (j.note) it.why.push('Gemini ghi chú: ' + j.note);
         it.st = (S.review || it.dup || it.guess || it.alt || it.why.length) ? 'rev' : 'save';
@@ -3885,7 +3899,6 @@ var NOQT = (function () {
       else if (q.st === 'err') h += '<div class="st err">' + esc(q.msg) + '</div><div class="btns">' + (q.noRetry ? '' : '<button class="sb p" data-a="retry">Đọc lại</button>') + '<button class="sb" data-a="manual">Nhập tay</button></div>';
       else {
         if (q.items.length > 1) h += '<div class="st">' + q.items.length + ' giao dịch trên ảnh</div>';
-        if (q.secs) h += '<div class="meta" style="float:right;margin:-2px 30px 0 0">' + q.secs + ' giây</div>';
         q.items.forEach(function (it, i) {
           var r = it.r, live = it.st === 'put' ? S.rows.concat(S.moves).find(function (x) { return x.id === r.id; }) : null;
           h += '<div class="it"><div class="row1"><span>' + esc(r.n || r.c) + '</span><span class="a ' + (r.t === 'ck' ? 'mv' : r.t === 'thu' ? 'thu' : isInv(r.c) ? 'inv' : 'chi') + '">' + (r.t === 'ck' ? '' : r.t === 'thu' ? '+' : '−') + fmt(r.a) + '</span></div>' +
@@ -3903,7 +3916,7 @@ var NOQT = (function () {
           }
           h += '</div>';
         });
-        if (false) h += '<div class="meta" style="margin-top:4px">Ghi chú: ' + esc(q.note) + '</div>';
+        if (q.secs) h += '<div class="meta" style="margin-top:6px;opacity:.75">Đọc trong ' + q.secs + ' giây</div>';
       }
       h += '</div></div>';
     });
