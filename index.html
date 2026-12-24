@@ -1139,7 +1139,7 @@ var AL = (function () {
 /*@@ js/app/00-dau.js @@*/
 (function () {
   'use strict';
-  var VER = '24/12/2026-a';
+  var VER = '24/12/2026-b';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -1868,8 +1868,9 @@ var AL = (function () {
       if (B && proj > B * 1.03) out.push({ i: 'alert', c: '#f79009', h: 'Dự kiến cuối tháng chi khoảng <b>' + short(proj) + '</b>, vượt ngân sách ' + short(proj - B) + '. ' + parts });
       else if (B && proj < B * 0.95) out.push({ i: 'good', c: '#12a150', h: 'Dự kiến cuối tháng chi khoảng <b>' + short(proj) + '</b>, còn dư ngân sách khoảng <b>' + short(B - proj) + '</b>. ' + parts });
       else if (B) out.push({ i: 'target', c: '#f79009', h: 'Dự kiến cuối tháng chi khoảng <b>' + short(proj) + '</b>, sát ngân sách ' + short(B) + '. ' + parts });
-      else if (M.typical && proj > M.typical * 1.15) out.push({ i: 'up', c: '#f79009', h: 'Dự kiến cuối tháng chi khoảng <b>' + short(proj) + '</b>, nhiều hơn tháng thường (' + short(M.typical) + '). ' + parts });
-      else if (M.typical) out.push({ i: 'good', c: '#12a150', h: 'Dự kiến cuối tháng chi khoảng <b>' + short(proj) + '</b>, tháng thường ' + short(M.typical) + '. ' + parts });
+      else if (M.typical && M.prevs >= 2 && proj > M.typical * 1.15) out.push({ i: 'up', c: '#f79009', h: 'Dự kiến cuối tháng chi khoảng <b>' + short(proj) + '</b>, nhiều hơn tháng thường (' + short(M.typical) + '). ' + parts });
+      else if (M.typical && M.prevs >= 2) out.push({ i: 'good', c: '#12a150', h: 'Dự kiến cuối tháng chi khoảng <b>' + short(proj) + '</b>, tháng thường ' + short(M.typical) + '. ' + parts });
+      else out.push({ i: 'target', c: '#667085', h: 'Dự kiến cuối tháng chi khoảng <b>' + short(proj) + '</b>. ' + parts }); // chưa đủ 2 tháng trước để biết tháng thường
       // nhịp chi hằng ngày so với thường lệ (đủ 7 ngày mới so)
       if (M.hDay && P.day >= 7 && M.rateNow) {
         var dd = M.rateNow - M.hDay;
@@ -2497,6 +2498,8 @@ var AL = (function () {
     ev.n = $('evN').value.trim(); ev.note = $('evNote').value.trim(); ev.y = +$('evY').value || 0;
     if (!ev.n) { toast('Nhập tên, ví dụ: Sinh nhật mẹ'); $('evN').focus(); return; }
     var data = { id: ev.id || newId(), n: ev.n, k: ev.k, cal: ev.cal, d: ev.d, m: ev.m, y: ev.y, r: ev.r, note: ev.note, cd: ev.cd ? 1 : 0 };
+    var cu = S.events.find(function (x) { return x.id === data.id; }), tr = S.events.filter(function (x) { return x.id !== data.id && x.cal === data.cal && x.d === data.d && x.m === data.m; });
+    if (tr.length && !(cu && cu.cal === data.cal && cu.d === data.d && cu.m === data.m)) return ask('Ngày này đã có trong danh sách', evDate(data) + ' đã có: ' + tr.map(function (x) { return x.n; }).join(', ') + '. Lưu thêm thì điện thoại sẽ nhắc cả hai.', [['Vẫn lưu "' + data.n + '"', function () { saveEv(data); }, 'p']]);
     saveEv(data);
   };
   function saveEv(data) {
@@ -2507,7 +2510,7 @@ var AL = (function () {
       if (!j || !j.ok) throw new Error((j && j.error) || 'Máy chủ còn Code.gs cũ – dán Code.gs mới rồi triển khai lại');
       S.events = j.events; saveCfg(); render();
       if (j.calErr) toast('Đã lưu ' + data.n + ' nhưng chưa tạo được nhắc: ' + j.calErr, null, null, 10000);
-      else toast('Đã lưu ' + data.n + (S.calOn ? (data.cd ? ', mỗi sáng 8:00 điện thoại báo số ngày còn lại' : ', đã đặt nhắc trong Google Calendar') : ''));
+      else toast('Đã lưu ' + data.n + (S.calOn ? (data.cd ? ', mỗi sáng 8:00 điện thoại báo một lần số ngày còn lại' : ', đã đặt nhắc trong Google Calendar') : ''));
     }).catch(function (e) { S.events = old; render(); toast('Chưa lưu được: ' + netErr(e)); });
   }
   // ĐẾM NGƯỢC (đầu trang Lịch): các ngày bật "Đếm ngược mỗi ngày"; chưa có thì gợi ý một chạm đếm ngược đến Tết
@@ -4091,7 +4094,8 @@ var NOQT = (function () {
     var at = atIso(r.at); if (!at) return '';
     var f = billDateFix(r.d, at); return f !== r.d ? f : '';
   }
-  function dupPlace(r) { var t = r.p || '', b = brandOf(t); return b && !GENB.test(b.n) ? 'b:' + b.n : t ? 'p:' + normB(t).replace(/\s+/g, '') : ''; } // "KidsPlaza" = "Kids Plaza"
+  function dupPlace(r) { var t = r.p || '', b = brandOf(t || r.n); // không ghi nơi mua thì nhận tên quán trong nội dung
+    return b && !GENB.test(b.n) ? 'b:' + b.n : t ? 'p:' + normB(t).replace(/\s+/g, '') : ''; } // "KidsPlaza" = "Kids Plaza"
   // có thể trùng (dùng khi đọc bill): cùng loại, cùng số tiền, ngày lệch ≤ 3 (sau khi sửa ngày đọc ngược), cùng nơi (hoặc một bên không ghi nơi)
   function sameTx(a, b) {
     if (a === b || a.t !== b.t || a.a !== b.a || a.a < 10000) return false;

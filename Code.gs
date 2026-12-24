@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
  */
 
-var VER = '24/12/2026-a'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '24/12/2026-b'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án', 'Nhóm giao dịch', 'Thuộc khoản vay'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -553,7 +553,7 @@ function calSync_(ev, del, cdBudget) {
     if (!del && P.getProperty('calOn') === '1') evOccs_(ev, CAL_YEARS).forEach(function (o) { ids.push(calMake_(cal, ev, o)); });
     if (ids.length) map[ev.id] = ids; else delete map[ev.id];
     bigSet_('evCal', JSON.stringify(map));
-    CD_MORE_ = !!CD_BAD_; CD_BAD_ = false; cdSync_(ev, del || !ev.cd || P.getProperty('calOn') !== '1', cdBudget);
+    CD_MORE_ = !!CD_BAD_; CD_BAD_ = false; cdGop_(cdBudget);
     if (CD_MORE_) { try { cdHen_(); } catch (er) {} }
     return '';
   } catch (e) {
@@ -573,45 +573,45 @@ function calMake_(cal, ev, o) {
 // Đếm ngược mỗi ngày: mỗi sáng 8:00 một thông báo "Còn N ngày đến …" (giữ sẵn 30 ngày tới, máy chủ tự thêm mỗi ngày)
 var CD_DAYS = 14; // giữ sẵn 2 tuần thông báo; hẹn giờ hằng ngày thêm ngày mới
 function cdName_(ev, o) { return ev.cal === 'am' && ev.d === 1 && ev.m === 1 && /^tết/i.test(ev.n) ? 'Tết ' + AL.yearName(o.yr) : ev.n; }
+// MỖI NGÀY CHỈ MỘT thông báo đếm ngược, gộp mọi ngày đang bật ("37 ngày nữa Tết ông Táo · 44 ngày nữa Tết Đinh Mùi").
+// Trước đây mỗi ngày bật đếm ngược một thông báo riêng → 8:00 sáng báo liền mấy cái. Danh sách theo dõi nằm ở evCd['_gop'];
+// các khoá khác trong evCd là thông báo riêng của bản cũ → xoá dần.
 // budget: số lần thêm/xoá sự kiện lịch tối đa trong lần gọi này (mỗi lần ~0,5–1 giây). Lưu từ app chỉ làm vài ngày đầu
-// để trả lời nhanh; phần còn lại máy chủ làm tiếp sau 1 phút (cdTiep). CD_MORE_ = còn việc chưa làm.
+// để trả lời nhanh; phần còn lại máy chủ làm tiếp sau 1 phút. CD_MORE_ = còn việc chưa làm.
 var CD_MORE_ = false, CD_HET_ = false, CD_LOI_ = false; // HET = hết lượt của lần gọi này; LOI = Google Calendar đang lỗi
-function cdSync_(ev, off, budget) {
-  if (budget == null) budget = 1e9;
-  var P = props_(), map = {}; try { map = JSON.parse(bigGet_('evCd') || '{}'); } catch (e) {}
-  var have = map[ev.id] || [];
-  if (off && !have.length) return 0;
-  var cal = evCal_(), t = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd'), n = 0;
-  var o = off ? null : evOccs_(ev, 1)[0], keep = [], nm = o ? cdName_(ev, o) : '';
-  have.forEach(function (x) {
-    if (x.d < t) return; // đã qua: để trong lịch, thôi theo dõi
-    if (o && x.o === o.iso && x.n === nm && x.f === 2) { keep.push(x); return; }
-    if (budget <= 0) { CD_MORE_ = CD_HET_ = true; keep.push({ i: x.i, d: x.d, o: '', n: '', x: 1, k: x.k || 0 }); return; } // xoá sau
-    budget--;
-    if (!calDel_(cal, x.i)) { var k = (x.k || 0) + 1; keep.push({ i: x.i, d: x.d, o: '', n: '', x: 1, k: k }); CD_LOI_ = true; if (k < GONE_TRY) CD_MORE_ = true; } // Google lỗi: giữ ID, thử lại sau
-  });
-  if (o) {
-    var days = keep.filter(function (x) { return !x.x; }).map(function (x) { return x.d; }), last = addDaysIso_(t, CD_DAYS);
-    for (var d = t; d < o.iso && d <= last; d = addDaysIso_(d, 1)) {
-      if (days.indexOf(d) >= 0) continue;
-      if (budget <= 0) { CD_MORE_ = CD_HET_ = true; break; }
-      budget--;
-      var left = isoDiff_(d, o.iso), p = d.split('-'), st = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 1, 0));
-      var e2 = cal.createEvent(left + ' ngày nữa · ' + nm, st, new Date(st.getTime() + 15 * 60000), { location: cdWhen_(o.iso), description: nm + ' – ' + cdWhen_(o.iso) + '\nMỗi ngày qua số ngày giảm 1. (Đếm ngược từ app Thu chi gia đình)' });
-      e2.removeAllReminders(); e2.addPopupReminder(0);
-      keep.push({ i: e2.getId(), d: d, o: o.iso, n: nm, f: 2 }); n++;
-    }
+function cdMuon_(tu, den) { // nội dung cần có cho từng ngày: { 'yyyy-mm-dd': { t: tiêu đề, w: ngày đích, m: mô tả } }
+  var seen = {}, L = events_().filter(function (e) { return e.cd; }).map(function (e) { var o = evOccs_(e, 1)[0]; return o && { iso: o.iso, n: cdName_(e, o) }; }).filter(function (x) { var k = x && x.iso + '|' + normVN_(x.n); if (!x || seen[k]) return false; return (seen[k] = 1); });
+  L.sort(function (a, b) { return a.iso < b.iso ? -1 : a.iso > b.iso ? 1 : 0; });
+  var out = {}; for (var d = tu; d <= den; d = addDaysIso_(d, 1)) {
+    var N = L.filter(function (x) { return d < x.iso; }); if (!N.length) continue; // đúng ngày đích đã có nhắc chính
+    out[d] = { t: N.length === 1 ? isoDiff_(d, N[0].iso) + ' ngày nữa · ' + N[0].n : N.map(function (x) { return isoDiff_(d, x.iso) + ' ngày nữa ' + x.n; }).join(' · ').slice(0, 250),
+      w: N.length === 1 ? cdWhen_(N[0].iso) : N.map(function (x) { return x.n + ': ' + x.iso.split('-').reverse().join('/'); }).join('; ').slice(0, 250),
+      m: N.map(function (x) { return x.n + ' – ' + cdWhen_(x.iso); }).join('\n') + '\nMỗi ngày qua số ngày giảm 1. (Đếm ngược từ app Thu chi gia đình)' };
   }
-  if (keep.length) map[ev.id] = keep; else delete map[ev.id];
-  bigSet_('evCd', JSON.stringify(map));
-  return n;
+  return out;
 }
-// mọi sự kiện cần xét đếm ngược: đang có + đã xoá nhưng còn thông báo trong lịch
-function cdAll_() {
-  var list = events_(), ids = list.map(function (e) { return e.id; }), map = {};
-  try { map = JSON.parse(bigGet_('evCd') || '{}'); } catch (e) {}
-  Object.keys(map).forEach(function (k) { if (ids.indexOf(k) < 0) list.push({ id: k, cd: 0 }); });
-  return list;
+function cdGop_(budget) {
+  if (budget == null) budget = 1e9;
+  var map = {}; try { map = JSON.parse(bigGet_('evCd') || '{}'); } catch (e) {}
+  var now = new Date(), t = Utilities.formatDate(now, 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd'), qua8 = +Utilities.formatDate(now, 'Asia/Ho_Chi_Minh', 'HH') >= 8;
+  var tu = qua8 ? addDaysIso_(t, 1) : t, muon = calOnP_() ? cdMuon_(tu, addDaysIso_(t, CD_DAYS)) : {}, bo = !Object.keys(muon).length;
+  var have = []; Object.keys(map).forEach(function (k) { map[k].forEach(function (x) { have.push({ i: x.i, d: x.d, s: k === '_gop' ? x.s : '', x: k === '_gop' ? x.x : 1, k: x.k || 0 }); }); });
+  if (!have.length && bo) return 0;
+  var cal = evCal_(), n = 0, keep = [], co = {};
+  have.forEach(function (x) {
+    if (x.d < (bo ? t : tu)) return; // đã báo xong: để trong lịch, thôi theo dõi
+    if (!x.x && muon[x.d] && muon[x.d].t === x.s && !co[x.d]) { co[x.d] = 1; keep.push(x); return; }
+    x.x = 1; if (budget <= 0) { CD_MORE_ = CD_HET_ = true; keep.push(x); return; } // xoá sau
+    budget--; if (!calDel_(cal, x.i)) { x.k++; keep.push(x); CD_LOI_ = true; if (x.k < GONE_TRY) CD_MORE_ = true; } // Google lỗi: giữ ID, thử lại sau
+  });
+  Object.keys(muon).sort().forEach(function (d) {
+    if (co[d]) return; if (budget <= 0) { CD_MORE_ = CD_HET_ = true; return; } budget--;
+    var g = muon[d], p = d.split('-'), st = new Date(Date.UTC(+p[0], +p[1] - 1, +p[2], 1, 0));
+    var e = cal.createEvent(g.t, st, new Date(st.getTime() + 15 * 60000), { location: g.w, description: g.m }); e.removeAllReminders(); e.addPopupReminder(0);
+    keep.push({ i: e.getId(), d: d, s: g.t }); n++;
+  });
+  bigSet_('evCd', JSON.stringify(keep.length ? { _gop: keep } : {}));
+  return n;
 }
 // Làm tiếp phần đếm ngược còn dở sau khi lưu (hẹn chạy một lần sau 1 phút).
 // Hẹn vào lichTuDong chứ không vào cdTiep: NapMayChu.gs chỉ mở ra lichTuDong, Google không tìm thấy cdTiep thì lần hẹn bị hỏng.
@@ -637,17 +637,10 @@ function lichChay_(giaHan) {
     });
   });
   if (khoa_(goneRun_)) more = true;
-  khoa_(cdAll_).forEach(function (e0) {
-    for (var i = 0; i < 12; i++) {
-      if (!gio()) { more = true; return; }
-      var tiep = khoa_(function () {
-        var ev = events_().filter(function (x) { return x.id === e0.id; })[0] || { id: e0.id, cd: 0 };
-        CD_MORE_ = CD_HET_ = CD_LOI_ = false; n += cdSync_(ev, !ev.cd || !calOnP_(), 4); if (CD_MORE_ && !CD_HET_ || CD_LOI_) more = true; return CD_HET_ && !CD_LOI_;
-      });
-      if (!tiep) return;
-    }
-    more = true;
-  });
+  for (var i = 0, tiep = true; tiep; i++) {
+    if (!gio() || i >= 60) { more = true; break; }
+    tiep = khoa_(function () { CD_MORE_ = CD_HET_ = CD_LOI_ = false; n += cdGop_(4); if (CD_MORE_ && !CD_HET_ || CD_LOI_) more = true; return CD_HET_ && !CD_LOI_; });
+  }
   if (more) { try { khoa_(cdHen_); } catch (e) {} }
   return n;
 }
@@ -708,9 +701,9 @@ function evSave_(e) {
 }
 
 function evDel_(id) {
-  var ce = calSync_({ id: id }, true, 3);
   var list = events_().filter(function (x) { return x.id !== id; });
-  bigSet_('events', JSON.stringify(list));
+  bigSet_('events', JSON.stringify(list)); // bỏ khỏi danh sách trước, đếm ngược gộp tính lại theo danh sách mới
+  var ce = calSync_({ id: id }, true, 3);
   if (ce) { try { cdHen_(); } catch (e) {} } // Google Calendar đang lỗi → máy chủ tự xoá nhắc sau
   return { ok: true, events: list, calErr: ce };
 }
@@ -934,6 +927,7 @@ function list_(gen, nr) {
   // khoá bộ nhớ đệm = gen + số dòng Sheet (thêm dòng tay mà onEdit không chạy vẫn đọc lại); giữ tối đa 10 phút
   // Chốt gen + số dòng TRƯỚC khi đọc: nếu máy khác ghi trong lúc đang đọc, sổ vừa đọc vẫn mang gen cũ
   // → máy hỏi sẽ tải lại lần sau, và không cất sổ cũ dưới gen mới (trước: khoản vừa ghi "biến mất" tới lần ghi sau).
+  if (props_().getProperty('cdGop') !== '1') { props_().setProperty('cdGop', '1'); if (calOnP_()) { try { khoa_(cdHen_); } catch (e) {} } } // vừa lên bản gộp thông báo: đổi ngay sau 1 phút
   var g = gen_(), nrow = sheet_().getLastRow(), key = g + ':' + nrow, rows = rowsCached_(key);
   if (!rows) { rows = rowsRead_(); if (gen_() === g) rowsPut_(key, rows); }
   return {
