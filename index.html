@@ -1139,7 +1139,7 @@ var AL = (function () {
 /*@@ js/app/00-dau.js @@*/
 (function () {
   'use strict';
-  var VER = '24/12/2026-c';
+  var VER = '24/12/2026-d';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -3854,6 +3854,8 @@ var NOQT = (function () {
         if (g.wq) it.why.push('Ảnh không cho biết trả bằng ví nào, tạm lấy Ngân hàng');
         if (g.t === 'ck') it.why.push('Chuyển giữa tiền mặt và ngân hàng');
         if (/\b(vay|muon|tra no|thu no|hoan tien|hoan lai|refund|tra gop)\b/.test(norm(r.n + ' ' + r.p))) it.why.push('Có thể là vay nợ hoặc hoàn tiền');
+        var nk = norm(S.users && S.users[S.me === 'c' ? 'v' : 'c'] || ''); // người nhận / chuyển mang tên vợ (chồng): chưa chắc là chi tiêu
+        if (nk.length > 1 && !/^(vo|chong)$/.test(nk) && (' ' + norm(r.p) + ' ').indexOf(' ' + nk + ' ') >= 0) it.why.push('Chuyển giữa hai vợ chồng, có thể không phải chi tiêu');
         if (r.t !== 'ck' && /khac$/.test(norm(r.c))) it.why.push('Chưa rõ mục');
         if (j.note) it.why.push('Gemini ghi chú: ' + j.note);
         it.st = (S.review || it.dup || it.guess || it.alt || it.why.length) ? 'rev' : 'save';
@@ -3957,14 +3959,26 @@ var NOQT = (function () {
   ['dragover', 'dragenter'].forEach(function (ev) { document.addEventListener(ev, function (e) { if (e.dataTransfer && Array.prototype.indexOf.call(e.dataTransfer.types || [], 'Files') >= 0) { e.preventDefault(); $('quick').classList.add('drop'); } }); });
   ['dragleave', 'drop'].forEach(function (ev) { document.addEventListener(ev, function (e) { if (ev === 'drop' || !e.relatedTarget) $('quick').classList.remove('drop'); }); });
   document.addEventListener('drop', function (e) { if (e.dataTransfer && e.dataTransfer.files.length) { e.preventDefault(); addFiles(e.dataTransfer.files); } });
+  // Ảnh do app khác chia sẻ sang (sw.js cất vào hộp 'share-inbox'). Luôn ngó hộp, không chỉ khi có ?share=1:
+  // app vừa tự tải lại, hoặc lúc chia sẻ chưa đăng nhập thì ảnh vẫn còn trong hộp. Đưa vào hàng đọc và cất xong mới xoá khỏi hộp.
   function handleShare() {
-    if (!/[?&]share=1/.test(location.search) || !window.caches) return;
-    history.replaceState(null, '', location.pathname);
-    caches.open('share-inbox').then(function (c) {
-      return c.keys().then(function (keys) {
-        return Promise.all(keys.map(function (k) { return c.match(k).then(function (res) { return res.blob().then(function (b) { c.delete(k); return new File([b], decodeURIComponent(k.url.split('/').pop()), { type: b.type }); }); }); }));
-      });
-    }).then(function (files) { if (files.length) addFiles(files); }).catch(function () {});
+    var q = /[?&]share=(\d)/.exec(location.search); if (q) history.replaceState(null, '', location.pathname);
+    if (window.DEMO || !window.caches) return;
+    if (q && q[1] === '0') toast('Không nhận được ảnh vừa chia sẻ. Lưu ảnh vào máy rồi chọn bằng nút giữa.');
+    caches.has('share-inbox').then(function (co) {
+      return co ? caches.open('share-inbox').then(function (c) {
+        return c.keys().then(function (keys) {
+          return Promise.all(keys.map(function (k) {
+            var ten = decodeURIComponent(k.url.split('/').pop()), t = parseInt(ten, 10) || 0;
+            if (Date.now() - t > 3 * 864e5) return c.delete(k).then(function () { return null; }); // để quên quá 3 ngày
+            return c.match(k).then(function (res) { return res.blob(); }).then(function (b) { return new File([b], ten.replace(/^\d+-\d+-/, ''), { type: b.type }); });
+          })).then(function (fs) {
+            fs = fs.filter(Boolean); if (!fs.length) return;
+            addFiles(fs); return billSaveNow().then(function () { return Promise.all(keys.map(function (k) { return c.delete(k); })); });
+          });
+        });
+      }) : null;
+    }).catch(function () {});
   }
 
 /*@@/ js/app/17-doc-bill.js @@*/
@@ -4510,7 +4524,7 @@ var NOQT = (function () {
   window.addEventListener('beforeinstallprompt', function (e) { e.preventDefault(); instEv = e; $('mnInst').classList.remove('hide'); });
   $('mnInst').onclick = function () { if (instEv) { instEv.prompt(); instEv = null; $('mnInst').classList.add('hide'); } };
   if ((location.protocol === 'https:' || location.hostname === 'localhost') && !window.DEMO && !/google/.test(location.hostname)) {
-    var lm = document.createElement('link'); lm.rel = 'manifest'; lm.href = 'manifest.webmanifest'; document.head.appendChild(lm);
+    var lm = document.createElement('link'); lm.rel = 'manifest'; lm.href = /SamsungBrowser/i.test(navigator.userAgent) ? 'manifest-samsung.webmanifest' : 'manifest.webmanifest'; /* Samsung Internet không cài được app khi bản khai có share_target */ document.head.appendChild(lm);
     var la = document.createElement('link'); la.rel = 'apple-touch-icon'; la.href = 'apple-touch-icon.png'; document.head.appendChild(la);
     if ('serviceWorker' in navigator) {
       navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (rg) { try { rg.update(); } catch (e) {} }).catch(function () {});

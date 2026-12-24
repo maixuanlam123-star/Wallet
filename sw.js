@@ -12,8 +12,22 @@ self.addEventListener('activate', function (e) {
   }).then(function () { return self.clients.claim(); }));
 });
 function sig(r) { return r ? (r.headers.get('etag') || r.headers.get('last-modified') || r.headers.get('content-length') || '') : ''; }
+// Chia sẻ → Thu chi (từ app ngân hàng, thư viện ảnh): cất ảnh vào hộp 'share-inbox' rồi mở app, app tự lấy ra đọc
+function nhanChiaSe(req) {
+  var ve = function (x) { return Response.redirect(new URL('./?share=' + x, self.registration.scope).href, 303); };
+  return req.formData().then(function (fd) {
+    var fs = fd.getAll('bill').filter(function (f) { return f && f.size; });
+    if (!fs.length) return ve('0');
+    return caches.open('share-inbox').then(function (c) {
+      return Promise.all(fs.map(function (f, i) {
+        return c.put(new Request(new URL('./share-inbox/' + Date.now() + '-' + i + '-' + encodeURIComponent(f.name || 'bill.jpg'), self.registration.scope).href), new Response(f, { headers: { 'Content-Type': f.type || 'image/jpeg' } }));
+      }));
+    }).then(function () { return ve('1'); });
+  }).catch(function () { return ve('0'); });
+}
 self.addEventListener('fetch', function (e) {
   var req = e.request, url = new URL(req.url);
+  if (req.method === 'POST' && url.href.split('?')[0] === new URL('./share-target', self.registration.scope).href) { e.respondWith(nhanChiaSe(req)); return; }
   if (req.method !== 'GET') return;                                   // gọi máy chủ Apps Script: không đụng tới
   if (/script\.google|googleusercontent|generativelanguage/.test(url.hostname)) return;
   if (url.searchParams.has('nv')) return;                            // app tự kiểm tra bản mới: luôn hỏi mạng, không lưu
