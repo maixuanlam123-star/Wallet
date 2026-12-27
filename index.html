@@ -766,9 +766,7 @@ body:has(.mask:not(.hide)) .toast{bottom:auto;top:calc(14px + env(safe-area-inse
   <button class="mi" id="mnBud"></button>
   <button class="mi" id="mnBill"></button>
   <button class="mi" id="mnCats"></button>
-  <button class="mi" id="mnFix"></button>
-  <button class="mi" id="mnDup"></button>
-  <button class="mi" id="mnSoat"></button>
+  <button class="mi" id="mnCheck"></button>
   <button class="mi" id="mnCsv"></button>
   <button class="mi" id="mnPh"></button>
   <button class="mi" id="mnUsr"></button>
@@ -785,6 +783,13 @@ body:has(.mask:not(.hide)) .toast{bottom:auto;top:calc(14px + env(safe-area-inse
   <button class="mi" id="mnMode"></button>
   <button class="mi" id="mnMulti"></button>
   <button class="mi" id="mnPdf"></button>
+</div></div>
+
+<div class="mask hide" id="ckM"><div class="sheet">
+  <h2><span>Check sổ</span><button data-close aria-label="Đóng"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h2>
+  <button class="mi" id="mnFix"></button>
+  <button class="mi" id="mnDup"></button>
+  <button class="mi" id="mnSoat"></button>
 </div></div>
 
 <div class="mask hide" id="thM"><div class="sheet">
@@ -1143,7 +1148,7 @@ var AL = (function () {
 /*@@ js/app/00-dau.js @@*/
 (function () {
   'use strict';
-  var VER = '27/12/2026-a';
+  var VER = '27/12/2026-b';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -4019,9 +4024,7 @@ var NOQT = (function () {
     mi('mnBud', 'target', '#f79009', 'Ngân sách tháng', '<span class="r">' + (S.budget.total ? short(S.budget.total) + '/tháng' : 'chưa đặt') + '</span>');
     mi('mnBill', 'receipt', '#12b76a', 'Setup Bill <small style="display:block;color:var(--mut);font-size:12px">Xem lại, đọc kỹ, chọn nhiều ảnh, tệp PDF</small>');
     mi('mnCats', 'tag', '#ee46bc', 'Danh mục thu chi');
-    mi('mnFix', 'magic', '#7a5af8', 'Xếp lại mục theo tên quán');
-    mi('mnDup', 'alert', '#f79009', 'Kiểm tra khoản trùng, sai ngày');
-    mi('mnSoat', 'good', '#0ba5ec', 'Soát sổ <small style="display:block;color:var(--mut);font-size:12px">Chỉ xem, không sửa gì</small>');
+    mi('mnCheck', 'good', '#0ba5ec', 'Check sổ <small style="display:block;color:var(--mut);font-size:12px">Xếp lại mục, khoản trùng, soát sổ</small>');
     mi('mnCsv', 'dl', '#12a150', 'Xuất CSV kỳ đang xem');
     mi('mnPh', 'photo', '#f04438', 'Ảnh gia đình', '<span class="r">' + (S.photos.length ? S.photos.length + ' ảnh' : 'chưa có') + '</span>');
     mi('mnUsr', 'star', '#ee46bc', 'Vợ chồng cùng dùng', '<span class="r">' + (S.users.vOn ? esc(S.users.c) + ' & ' + esc(S.users.v) : 'chưa bật') + '</span>');
@@ -4037,7 +4040,7 @@ var NOQT = (function () {
   // Soát sổ: máy chủ đọc cả sổ, liệt kê chỗ cần người xem + tổng để đối chiếu. Không sửa dòng nào.
   var SOAT = '';
   $('mnSoat').onclick = function () {
-    hide('menuM'); $('soB').innerHTML = '<div class="help"><span class="spin"></span>Đang đọc cả sổ…</div>'; show('soM'); SOAT = '';
+    hide('menuM'); hide('ckM'); $('soB').innerHTML = '<div class="help"><span class="spin"></span>Đang đọc cả sổ…</div>'; show('soM'); SOAT = '';
     callScript({ action: 'soat' }).then(function (j) {
       if (!j || !j.ok) { $('soB').innerHTML = '<div class="err">' + esc((j && j.error) || 'Không đọc được') + '</div>'; return; }
       var T = [['Số khoản', 'so'], ['Tổng chi', 'chi'], ['Tổng thu', 'thu'], ['Đã vay', 'vay'], ['Đã trả nợ', 'tra'], ['Đã cho vay', 'cho'], ['Đã thu nợ', 'thuNo'], ['Biến động ví tiền mặt', 'tm'], ['Biến động ví ngân hàng', 'nh']], us = Object.keys(j.tong);
@@ -4054,6 +4057,12 @@ var NOQT = (function () {
     (function tiep() { callScript({ action: 'lichDon' }).then(function (j) { if (!j || !j.ok) throw new Error((j && j.error) || 'Không xoá được'); n += j.n; if (j.con && j.n) { b.textContent = 'Đã xoá ' + n + ', còn ' + j.con + '…'; return tiep(); } toast('Đã xoá ' + n + ' nhắc thừa' + (j.con ? ', còn ' + j.con + ' nhắc chưa xoá được' : '')); $('mnSoat').click(); }).catch(function (er) { b.disabled = false; b.textContent = 'Xoá các nhắc thừa do app tạo'; toast('Chưa xoá được: ' + netErr(er)); }); })();
   };
   $('soDl').onclick = function () { if (!SOAT) return; var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([SOAT], { type: 'text/plain;charset=utf-8' })); a.download = 'soat-so-' + todayVN() + '.txt'; document.body.appendChild(a); a.click(); a.remove(); };
+  $('mnCheck').onclick = function () {
+    mi('mnFix', 'magic', '#7a5af8', 'Xếp lại mục theo tên quán');
+    mi('mnDup', 'alert', '#f79009', 'Kiểm tra khoản trùng, sai ngày');
+    mi('mnSoat', 'good', '#0ba5ec', 'Soát sổ <small style="display:block;color:var(--mut);font-size:12px">Chỉ xem, không sửa gì</small>');
+    hide('menuM'); show('ckM');
+  };
   $('mnBill').onclick = function () {
     mi('mnRev', 'eye', '#7a5af8', 'Xem lại bill trước khi lưu', '<span class="sw' + (S.review ? ' on' : '') + '" id="mnRevS"></span>');
     mi('mnMode', 'stock', '#0ba5ec', 'Đọc kỹ hơn <small style="display:block;color:var(--mut);font-size:12px">Chậm hơn, dùng khi bill mờ, dài</small>', '<span class="sw' + (readMode() === 'accurate' ? ' on' : '') + '" id="mnModeS"></span>');
@@ -4179,7 +4188,7 @@ var NOQT = (function () {
   }
   var DUP = null;
   function openDup() {
-    hide('menuM'); DUP = dupScan(); paintDup(); show('dupM');
+    hide('menuM'); hide('ckM'); DUP = dupScan(); paintDup(); show('dupM');
   }
   function dupLine(r, extra) { return '<span><b>' + esc(niceN(r)) + ' <span style="font-weight:600">' + (r.t === 'thu' ? '+' : '−') + fmt(r.a) + '</span></b><small>' + dmy(r.d) + (r.p ? ', ' + esc(niceP(r.p)) : '') + (r.x ? ', có chi tiết món' : '') + (r.at ? ' · ghi lúc ' + esc(r.at) : '') + '</small>' + (extra || '') + '</span>'; }
   function paintDup() {
@@ -4330,7 +4339,7 @@ var NOQT = (function () {
   function fxSig(nv) { var s = JSON.stringify(nv), h = 5381; for (var i = 0; i < s.length; i++) h = (h * 33 + s.charCodeAt(i)) % 2147483647; return h.toString(36); } // gọn để đồng bộ
   try { FIXNO = JSON.parse(localStorage.getItem(LS_FIXNO) || '{}') || {}; } catch (e) {}
   $('mnFix').onclick = function () {
-    hide('menuM');
+    hide('menuM'); hide('ckM');
     fixes = [];
     MY().forEach(function (r) {
       if (r._tmp) return;

@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (chọn ảnh bill khi chưa có khoá thì app tự hỏi). Không cần sửa file này.
  */
 
-var VER = '27/12/2026-a'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '27/12/2026-b'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án', 'Nhóm giao dịch', 'Thuộc khoản vay'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -372,7 +372,7 @@ function cfgPut_(b, k, m) {
     var c = { chi: cleanList_(b.cats.chi, 'Chi khác'), thu: cleanList_(b.cats.thu, 'Thu khác') };
     if (Math.max(c.chi.length, c.thu.length) > CAT_MAX) return { ok: false, error: 'Tối đa ' + CAT_MAX + ' mục mỗi loại (tính cả mục con). Bớt mục rồi lưu lại, chưa thay đổi gì.' };
   }
-  // các cặp khoản người dùng đã xác nhận "không phải trùng" (Cài đặt → Kiểm tra khoản trùng): 'idA|idB', tối đa 1500 cặp
+  // các cặp khoản người dùng đã xác nhận "không phải trùng" (Cài đặt → Check sổ → Kiểm tra khoản trùng): 'idA|idB', tối đa 1500 cặp
   if (b.dupNo) { var dn = dupNo_(); b.dupNo.forEach(function (k) { k = String(k || '').slice(0, 60); if (/^[^|]+\|[^|]+$/.test(k) && dn.indexOf(k) < 0) dn.push(k); }); bigSet_('dupno', JSON.stringify(dn.slice(-1500))); res.dupNo = dn.slice(-1500); }
   if (b.projects) { var pl = []; b.projects.forEach(function (n) { n = String(n || '').trim().slice(0, 60); if (n && pl.indexOf(n) < 0) pl.push(n); }); P.setProperty('projects', JSON.stringify(pl)); res.projects = pl; }
   if (b.bal) { var sg = function (v) { return Math.abs(numOf_(v)) * (/^\s*-/.test(String(v)) ? -1 : 1); }, bl = { tm: sg(b.bal.tm), nh: sg(b.bal.nh) }; /* số dư gốc có thể âm */ P.setProperty(balKey_(), JSON.stringify(bl)); res.bal = bl; }
@@ -1602,7 +1602,7 @@ function lichThuaE_() {
   var a = new Date(); return evCal_().getEvents(a, new Date(a.getTime() + 6 * 366 * 864e5)).filter(function (e) { return !co[e.getId()]; });
 }
 
-// Soát sổ (Cài đặt → Soát sổ): CHỈ ĐỌC. Liệt kê những chỗ cần người xem, kèm tổng để đối chiếu trước / sau khi nâng cấp.
+// Soát sổ (Cài đặt → Check sổ → Soát sổ): CHỈ ĐỌC. Liệt kê những chỗ cần người xem, kèm tổng để đối chiếu trước / sau khi nâng cấp.
 function soat_() {
   var sh = sheet_(), tz = tz_(), n = sh.getLastRow() - 1, R = n > 0 ? sh.getRange(2, 1, n, NCOL).getValues() : [], t = Utilities.formatDate(new Date(), 'Asia/Ho_Chi_Minh', 'yyyy-MM-dd');
   var rows = [], at = {}, S = {}, U = users_(), out = [], add = function (k, x) { (S[k] = S[k] || []).push(x); }, vn = function (d) { return d ? d.split('-').reverse().join('/') : 'không có ngày'; };
