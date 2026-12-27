@@ -5,10 +5,10 @@
  *          → chạy hàm capQuyen một lần (cấp quyền) → Triển khai → Ứng dụng web
  *          (Thực thi với tư cách: Tôi · Ai có quyền truy cập: Bất kỳ ai).
  * Mật khẩu ban đầu: chạy capQuyen (hoặc datLaiMatKhau) → Nhật ký thực thi hiện MÃ MỘT LẦN, dùng trong 30 phút.
- * Khoá Gemini: nhập trong app (Menu → Khoá đọc bill). Không cần sửa file này.
+ * Khoá Gemini: nhập trong app (chọn ảnh bill khi chưa có khoá thì app tự hỏi). Không cần sửa file này.
  */
 
-var VER = '24/12/2026-e'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '27/12/2026-a'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án', 'Nhóm giao dịch', 'Thuộc khoản vay'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -1459,7 +1459,7 @@ function billLimit_() {
 function bill_(b) { propsChup_(); try { return billDoc_(b); } finally { propsMoi_(); } }
 function billDoc_(b) {
   var key = props_().getProperty('gemKey');
-  if (!key) return { ok: false, needKey: true, error: 'Chưa có khoá Gemini – vào Menu → Khoá đọc bill' };
+  if (!key) return { ok: false, needKey: true, error: 'Chưa có khoá Gemini. Cần khoá thì app mới đọc được ảnh bill.' };
   if (!b.img) return { ok: false, error: 'Không có ảnh' };
   if (String(b.img).length > 13e6) return { ok: false, error: 'Tệp quá lớn (tối đa 9 MB)' };
   if (!/^(image\/(jpeg|png|webp|gif|heic|heif)|application\/pdf)$/.test(b.mime || 'image/jpeg')) return { ok: false, error: 'Chỉ đọc được ảnh hoặc PDF' };
@@ -1507,7 +1507,8 @@ function billDoc_(b) {
       lastErr = 'Gemini trả về dữ liệu không đọc được';
       continue;
     }
-    if (code === 401 || code === 403) return { ok: false, needKey: true, error: 'Khoá Gemini không còn hiệu lực – nhập lại ở Menu → Khoá đọc bill' };
+    // khoá sai / hết hạn: Google hay trả mã 400 chứ không phải 401
+    if (code === 401 || code === 403 || code === 400 && /API_KEY_INVALID|API key (not valid|expired)/i.test(txt)) return { ok: false, needKey: true, error: 'Khoá Gemini không còn hiệu lực. Dán khoá mới vào ô trên.' };
     if (code === 429) { busy = true; lastErr = 'Hết lượt miễn phí của Gemini, thử lại sau ít phút'; if (C) C.put('q429_' + m, '1', 900); continue; }
     if (code === 503 || code === 500) { busy = true; lastErr = 'Gemini đang quá tải, thử lại sau'; continue; }
     lastErr = 'Gemini báo lỗi ' + code + ' (' + m + ')'; // 404 / 400: thử model khác

@@ -764,15 +764,11 @@ body:has(.mask:not(.hide)) .toast{bottom:auto;top:calc(14px + env(safe-area-inse
   <div class="help" id="mnState" style="margin-bottom:6px"></div>
   <button class="mi" id="mnTheme"></button>
   <button class="mi" id="mnBud"></button>
-  <button class="mi" id="mnKey"></button>
-  <button class="mi" id="mnRev"></button>
-  <button class="mi" id="mnMode"></button>
-  <button class="mi" id="mnMulti"></button>
+  <button class="mi" id="mnBill"></button>
   <button class="mi" id="mnCats"></button>
   <button class="mi" id="mnFix"></button>
   <button class="mi" id="mnDup"></button>
   <button class="mi" id="mnSoat"></button>
-  <button class="mi" id="mnPdf"></button>
   <button class="mi" id="mnCsv"></button>
   <button class="mi" id="mnPh"></button>
   <button class="mi" id="mnUsr"></button>
@@ -781,6 +777,14 @@ body:has(.mask:not(.hide)) .toast{bottom:auto;top:calc(14px + env(safe-area-inse
   <button class="mi" id="mnUrl"></button>
   <button class="mi" id="mnOut"></button>
   <p class="copyright copy">© Mai Xuân Lâm<br>Bản <span id="verC"></span></p>
+</div></div>
+
+<div class="mask hide" id="blM"><div class="sheet">
+  <h2><span>Setup Bill</span><button data-close aria-label="Đóng"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></h2>
+  <button class="mi" id="mnRev"></button>
+  <button class="mi" id="mnMode"></button>
+  <button class="mi" id="mnMulti"></button>
+  <button class="mi" id="mnPdf"></button>
 </div></div>
 
 <div class="mask hide" id="thM"><div class="sheet">
@@ -804,7 +808,7 @@ body:has(.mask:not(.hide)) .toast{bottom:auto;top:calc(14px + env(safe-area-inse
   <label class="fl" for="keyIn">Khoá API</label>
   <input class="in2" id="keyIn" placeholder="AQ.… hoặc AIza…" autocomplete="off">
   <div class="note" id="keyNote"></div>
-  <div class="mb"><button class="d" id="keyDel">Xoá khoá</button><button data-close>Huỷ</button><button class="p" id="keySave">Lưu khoá</button></div>
+  <div class="mb"><button data-close>Huỷ</button><button class="p" id="keySave">Lưu khoá</button></div>
 </div></div>
 
 <div class="mask hide" id="whoM"><div class="sheet">
@@ -1139,7 +1143,7 @@ var AL = (function () {
 /*@@ js/app/00-dau.js @@*/
 (function () {
   'use strict';
-  var VER = '24/12/2026-e';
+  var VER = '27/12/2026-a';
   var SW_CACHE = 'thu-chi-v2'; // phải giống CACHE trong sw.js
   var LS = 'thu-chi-gd', LS_REV = 'thu-chi-gd-review', LS_TH = 'thu-chi-gd-theme';
   var THEMES = [['muc', 'Xanh dương', '#2448a8'], ['ngoc', 'Ngọc bích', '#0b8a75'], ['dao', 'Hồng đào', '#d0396f'],
@@ -3856,7 +3860,7 @@ var NOQT = (function () {
       return billRead(img, q);
     }).then(function (j) {
       clearTimeout(q.ph); q.secs = ((Date.now() - q.t0) / 1000).toFixed(1).replace('.', ',');
-      if (!j || !j.ok) { q.st = 'err'; q.msg = (j && j.error) || 'Không đọc được bill'; if (j && j.needKey) { S.hasKey = false; openKey(); } renderQueue(); return; }
+      if (!j || !j.ok) { q.st = 'err'; q.msg = (j && j.error) || 'Không đọc được bill'; if (j && j.needKey) { S.hasKey = false; openKey(j.error); } renderQueue(); return; }
       if (!j.items.length) { q.st = 'err'; q.msg = 'Không thấy số tiền trên ảnh' + (j.note ? ': ' + j.note : ''); q.noRetry = true; renderQueue(); return; }
       var batch = [];
       q.items = j.items.map(function (g) {
@@ -4013,15 +4017,11 @@ var NOQT = (function () {
   $('btnMenu').onclick = function () {
     mi('mnTheme', 'palette', 'var(--pri)', 'Giao diện', '<span class="r">' + (THEMES.find(function (t) { return t[0] === TH.c; }) || THEMES[0])[1] + '</span>');
     mi('mnBud', 'target', '#f79009', 'Ngân sách tháng', '<span class="r">' + (S.budget.total ? short(S.budget.total) + '/tháng' : 'chưa đặt') + '</span>');
-    mi('mnKey', 'key', '#2e90fa', 'Khoá đọc bill (Gemini)', '<span class="r" style="color:' + (S.hasKey ? 'var(--thu)' : 'var(--chi)') + '">' + (S.hasKey ? 'đã có' : 'chưa có') + '</span>');
-    mi('mnRev', 'eye', '#7a5af8', 'Xem lại bill trước khi lưu', '<span class="sw' + (S.review ? ' on' : '') + '" id="mnRevS"></span>');
-    mi('mnMulti', 'receipt', '#12b76a', 'Chọn nhiều ảnh bill một lần <small style="display:block;color:var(--mut);font-size:12px">Tắt: bấm Chọn ảnh mở thẳng Bộ sưu tập</small>', '<span class="sw' + (localStorage.getItem('thu-chi-gd-multi') === '1' ? ' on' : '') + '" id="mnMultiS"></span>');
-    mi('mnMode', 'stock', '#0ba5ec', 'Đọc kỹ hơn <small style="display:block;color:var(--mut);font-size:12px">Chậm hơn, dùng khi bill mờ, dài</small>', '<span class="sw' + (readMode() === 'accurate' ? ' on' : '') + '" id="mnModeS"></span>');
+    mi('mnBill', 'receipt', '#12b76a', 'Setup Bill <small style="display:block;color:var(--mut);font-size:12px">Xem lại, đọc kỹ, chọn nhiều ảnh, tệp PDF</small>');
     mi('mnCats', 'tag', '#ee46bc', 'Danh mục thu chi');
     mi('mnFix', 'magic', '#7a5af8', 'Xếp lại mục theo tên quán');
     mi('mnDup', 'alert', '#f79009', 'Kiểm tra khoản trùng, sai ngày');
     mi('mnSoat', 'good', '#0ba5ec', 'Soát sổ <small style="display:block;color:var(--mut);font-size:12px">Chỉ xem, không sửa gì</small>');
-    mi('mnPdf', 'pdf', '#e5484d', 'Đọc hoá đơn từ tệp PDF');
     mi('mnCsv', 'dl', '#12a150', 'Xuất CSV kỳ đang xem');
     mi('mnPh', 'photo', '#f04438', 'Ảnh gia đình', '<span class="r">' + (S.photos.length ? S.photos.length + ' ảnh' : 'chưa có') + '</span>');
     mi('mnUsr', 'star', '#ee46bc', 'Vợ chồng cùng dùng', '<span class="r">' + (S.users.vOn ? esc(S.users.c) + ' & ' + esc(S.users.v) : 'chưa bật') + '</span>');
@@ -4054,6 +4054,13 @@ var NOQT = (function () {
     (function tiep() { callScript({ action: 'lichDon' }).then(function (j) { if (!j || !j.ok) throw new Error((j && j.error) || 'Không xoá được'); n += j.n; if (j.con && j.n) { b.textContent = 'Đã xoá ' + n + ', còn ' + j.con + '…'; return tiep(); } toast('Đã xoá ' + n + ' nhắc thừa' + (j.con ? ', còn ' + j.con + ' nhắc chưa xoá được' : '')); $('mnSoat').click(); }).catch(function (er) { b.disabled = false; b.textContent = 'Xoá các nhắc thừa do app tạo'; toast('Chưa xoá được: ' + netErr(er)); }); })();
   };
   $('soDl').onclick = function () { if (!SOAT) return; var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([SOAT], { type: 'text/plain;charset=utf-8' })); a.download = 'soat-so-' + todayVN() + '.txt'; document.body.appendChild(a); a.click(); a.remove(); };
+  $('mnBill').onclick = function () {
+    mi('mnRev', 'eye', '#7a5af8', 'Xem lại bill trước khi lưu', '<span class="sw' + (S.review ? ' on' : '') + '" id="mnRevS"></span>');
+    mi('mnMode', 'stock', '#0ba5ec', 'Đọc kỹ hơn <small style="display:block;color:var(--mut);font-size:12px">Chậm hơn, dùng khi bill mờ, dài</small>', '<span class="sw' + (readMode() === 'accurate' ? ' on' : '') + '" id="mnModeS"></span>');
+    mi('mnMulti', 'receipt', '#12b76a', 'Chọn nhiều ảnh bill một lần <small style="display:block;color:var(--mut);font-size:12px">Tắt: bấm Chọn ảnh mở thẳng Bộ sưu tập</small>', '<span class="sw' + (localStorage.getItem('thu-chi-gd-multi') === '1' ? ' on' : '') + '" id="mnMultiS"></span>');
+    mi('mnPdf', 'pdf', '#e5484d', 'Đọc hoá đơn từ tệp PDF');
+    hide('menuM'); show('blM');
+  };
   $('mnMulti').onclick = function () {
     var on = localStorage.getItem('thu-chi-gd-multi') !== '1'; localStorage.setItem('thu-chi-gd-multi', on ? '1' : '0'); setMulti();
     $('mnMultiS').classList.toggle('on', on);
@@ -4074,12 +4081,12 @@ var NOQT = (function () {
     var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
     a.download = 'thu-chi-' + (S.mode === 'm' ? S.ym : S.y) + '.csv'; document.body.appendChild(a); a.click(); a.remove();
   };
-  function openKey() {
+  // Không có dòng trong Cài đặt: khung này tự mở khi máy chủ chưa có khoá, hoặc Google không nhận khoá (vi = lời báo của máy chủ).
+  function openKey(vi) {
     hide('menuM'); $('keyIn').value = '';
-    $('keyNote').textContent = S.hasKey ? 'Máy chủ đã có khoá. Chỉ nhập khi muốn thay khoá mới.' : 'Chưa có khoá. Cần khoá thì app mới đọc được ảnh bill.';
-    $('keyDel').classList.toggle('hide', !S.hasKey || S.me !== 'c'); show('keyM'); setTimeout(function () { $('keyIn').focus(); }, 80);
+    $('keyNote').textContent = vi || 'Chưa có khoá. Cần khoá thì app mới đọc được ảnh bill.';
+    show('keyM'); setTimeout(function () { $('keyIn').focus(); }, 80);
   }
-  $('mnKey').onclick = openKey;
   $('keySave').onclick = function () {
     var k = $('keyIn').value.trim();
     k = k.replace(/\s+/g, '');
@@ -4091,10 +4098,6 @@ var NOQT = (function () {
       S.hasKey = true; saveCfg(); hide('keyM'); toast('Đã lưu khoá' + (j.model ? ', dùng ' + j.model : ''));
       S.queue.forEach(function (q) { if (q.st === 'err' && !q.noRetry) q.st = 'wait'; }); pump();
     }).catch(function (e) { $('keySave').disabled = false; $('keyNote').textContent = netErr(e); });
-  };
-  $('keyDel').onclick = function () {
-    if (!confirm('Xoá khoá Gemini? Cả hai người sẽ không đọc được ảnh bill tới khi nhập khoá mới.')) return;
-    callScript({ action: 'cfgSet', key: '' }).then(function (j) { if (!j || !j.ok) { $('keyNote').textContent = (j && j.error) || 'Không xoá được'; return; } S.hasKey = false; saveCfg(); hide('keyM'); toast('Đã xoá khoá'); }).catch(function (e) { $('keyNote').textContent = netErr(e); });
   };
   function openPw(def, weak) {
     hide('menuM'); $('pw1').value = $('pw2').value = ''; $('pwMsg').textContent = ''; $('pwDef').classList.toggle('hide', !def);
@@ -4320,7 +4323,7 @@ var NOQT = (function () {
       cfg.token = j.sess || (isSess(cfg.token) ? cfg.token : a); saveCfg(); hide('pwM'); load(true, true); toast('Đã đổi mật khẩu. Các máy khác của anh sẽ phải đăng nhập lại.');
     }).catch(function (e) { $('pwMsg').textContent = netErr(e); });
   };
-  $('mnPdf').onclick = function () { hide('menuM'); $('fPdf').click(); };
+  $('mnPdf').onclick = function () { hide('blM'); $('fPdf').click(); };
   var fixes = [];
   // đề xuất anh đã bỏ tích (giữ nguyên) → nhớ trong máy, lần sau không hiện lại (đề xuất khác đi thì mới hỏi lại)
   var LS_FIXNO = 'thu-chi-gd-fixno', FIXNO = {};
