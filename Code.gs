@@ -8,7 +8,7 @@
  * Khoá Gemini: nhập trong app (chọn ảnh bill khi chưa có khoá thì app tự hỏi). Không cần sửa file này.
  */
 
-var VER = '27/12/2026-b'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
+var VER = '01/01/2027-a'; // luôn giống VER trong index.html (máy chủ nạp từ GitHub dùng để biết có bản mới)
 var SHEET = 'THU CHI GIA ĐÌNH';
 var HEAD = ['ID', 'Ngày', 'Loại', 'Mục', 'Số tiền', 'Nội dung', 'Nơi mua / Người nhận', 'Chi tiết', 'Nguồn', 'Thời gian nhập', 'Tiền mặt / Ngân hàng', 'Người ghi', 'Dự án', 'Vai trò trong dự án', 'Nhóm giao dịch', 'Thuộc khoản vay'];
 // vai trò của một khoản trong dự án (ghi chữ ra Sheet cho dễ đọc)
@@ -47,7 +47,9 @@ function doPost(e) {
   return ContentService.createTextOutput(JSON.stringify(out)).setMimeType(ContentService.MimeType.JSON);
 }
 
-function handle_(b) {
+// mọi lệnh đi qua đây: lỗi bất ngờ thì ghi nhật ký lỗi rồi báo ra như cũ
+function handle_(b) { try { return lenh_(b); } catch (e) { propsMoi_(); loiMay_(e, b); throw e; } }
+function lenh_(b) {
   b = b || {};
   var me = whoAmI_(b.token, b.dev);
   if (!me && LOCKED_) return { ok: false, locked: true, error: 'Nhập sai mật khẩu quá nhiều lần. Thử lại sau 15 phút.' };
@@ -80,6 +82,8 @@ function handle_(b) {
     case 'evSave': return withLock_(function () { return evSave_(b.ev || {}); });
     case 'evDel': return withLock_(function () { return evDel_(b.id); });
     case 'soat': return soat_();
+    case 'errLog': return errLog_(b);
+    case 'errList': return errList_(me);
     case 'lichDon': return withLock_(lichDon_);
     case 'calOn': return withLock_(function () { return calOn_(!!b.on); });
     default: return { ok: false, error: 'Lệnh không hợp lệ: ' + b.action };
@@ -635,7 +639,8 @@ function cdHen_() { cdHenBo_(); props_().setProperty('cdTrg', ScriptApp.newTrigg
 // trước đây chạy ngoài khoá nên sửa ngày đúng lúc đó thì danh sách nhắc bị ghi đè → nhắc thừa không ai xoá.
 function khoa_(fn) { propsMoi_(); var lock = LockService.getScriptLock(); try { lock.waitLock(30000); } catch (e) { lock.waitLock(30000); } try { return fn(); } finally { lock.releaseLock(); } }
 function calOnP_() { return props_().getProperty('calOn') === '1'; }
-function cdTiep() { return lichChay_(false); }
+function cdTiep() { return lichGhi_(false); }
+function lichGhi_(giaHan) { try { return lichChay_(giaHan); } catch (e) { loiMay_(e, { action: 'lịch tự chạy' }); throw e; } }
 function lichChay_(giaHan) {
   var t0 = Date.now(), n = 0, more = false, gio = function () { return Date.now() - t0 < 240000; };
   khoa_(cdHenBo_);
@@ -667,7 +672,7 @@ function addDaysIso_(iso, k) { var p = iso.split('-'), x = new Date(Date.UTC(+p[
 function isoDiff_(a, b) { var A = a.split('-'), B = b.split('-'); return Math.round((Date.UTC(+B[0], +B[1] - 1, +B[2]) - Date.UTC(+A[0], +A[1] - 1, +A[2])) / 864e5); }
 
 // Tự gia hạn: chạy hằng ngày (trigger), luôn giữ đủ 5 lần sắp tới cho mọi ngày giỗ → năm nào cũng có nhắc
-function lichTuDong() { return lichChay_(calOnP_()); } // đã tắt nhắc: chỉ còn việc xoá nốt
+function lichTuDong() { return lichGhi_(calOnP_()); } // đã tắt nhắc: chỉ còn việc xoá nốt
 function calTrigger_(on) {
   var hen = props_().getProperty('cdTrg'); // giữ lần hẹn 1 phút đang chờ
   ScriptApp.getProjectTriggers().forEach(function (t) { if (t.getHandlerFunction() === 'lichTuDong' && t.getUniqueId() !== hen) ScriptApp.deleteTrigger(t); });
@@ -1120,8 +1125,77 @@ function logE_(act, list) { // list: [[cũ, mới | null]] dạng rowOut_
     if (!sh) { sh = ss.insertSheet(LOG_SHEET); sh.getRange(1, 1, 1, 6).setValues([['Lúc', 'Ai', 'Việc', 'ID', 'Trước', 'Sau']]).setFontWeight('bold'); sh.setFrozenRows(1); }
     sh.getRange(sh.getLastRow() + 1, 1, list.length, 6).setValues(list.map(function (x) { return [t, who, act, "'" + x[0].id, JSON.stringify(x[0]).slice(0, 4000), x[1] ? JSON.stringify(x[1]).slice(0, 4000) : '']; }));
     var n = sh.getLastRow() - 1; if (n > LOG_MAX) sh.deleteRows(2, n - LOG_MAX + 500);
-  } catch (e) { Logger.log('Chưa ghi được nhật ký sửa: ' + e.message); }
+  } catch (e) { Logger.log('Chưa ghi được nhật ký sửa: ' + e.message); loiMay_(e, { action: 'nhật ký sửa' }); }
 }
+/* ---------- Nhật ký lỗi ----------
+   Lỗi trong app và lỗi máy chủ ghi vào trang tính riêng 'NHẬT KÝ LỖI' (chỉ chủ Google Sheet mở được; trong app chỉ chủ sổ xem được).
+   Tối đa 500 dòng, đầy thì bỏ dòng cũ nhất. Lỗi giống hệt nhau gộp một dòng, đếm số lần. Mọi hàm ở đây nuốt lỗi của chính nó: ghi không được thì thôi,
+   không làm hỏng lệnh đang chạy. Dùng khoá riêng (khoá tài liệu), không chen vào khoá lưu sổ; không đổi "đời" dữ liệu. */
+/*LOCLOI*//* LỌC NỘI DUNG LỖI – dùng chung nguyên văn cho máy chủ (Code.gs) và app (index.html). Bỏ mật khẩu, mã phiên, khoá, số tiền, số điện thoại,
+   email, địa chỉ web và chữ người dùng nhập; chỉ giữ phần giúp tìm ra chỗ hỏng. Sửa thì sửa cả hai nơi. */
+var LOCLOI = {
+  chu: function (s, n) {
+    s = String(s == null ? '' : s).slice(0, 2000);
+    if (/JSON/i.test(s) && !/Dữ liệu không đúng dạng JSON$/.test(s)) return 'Dữ liệu không đúng dạng JSON'; // trình duyệt chép cả một đoạn dữ liệu vào câu báo lỗi này
+    return s.replace(/\b[sd]1\.[0-9a-f]{6,}/gi, '[mã]').replace(/\b(AIza|AQ\.)[\w\-.]{6,}/g, '[khoá]')
+      .replace(/[\w.+\-]+@[\w\-]+(\.[\w\-]+)+/g, '[email]').replace(/\b(https?|blob|data|file):[^\s)"']+/g, '[địa chỉ]')
+      .replace(/"[^"]*"|“[^”]*”|`[^`]*`|'[^'\n]*'/g, function (q) { return /^[\w$.#\-]{1,40}$/.test(q.slice(1, -1)) && !/\d{4}/.test(q) ? q : '"…"'; }) // tên biến, tên hàm thì giữ
+      .replace(/[\w+\/=\-]{40,}/g, '[chuỗi dài]').replace(/\d(?:[\d.,\s\-\/]*\d){3,}/g, '#').replace(/\s+/g, ' ').trim().slice(0, n || 300);
+  },
+  // vị trí trong mã: chỉ lấy tên hàm + tệp + dòng, không lấy câu báo lỗi
+  cho: function (st) {
+    var out = []; String(st || '').split('\n').forEach(function (l) {
+      if (out.length >= 6 || !/^\s*at\s|^[\w$.\/<>]*@/.test(l)) return;
+      var p = /([^\/\s(@?#]*)(?:[?#][^\s:)]*)?:(\d+):(\d+)\)?\s*$/.exec(l); if (!p) return;
+      var f = /^\s*at\s+(?:async\s+)?(?:new\s+)?([\w$.<>]+)\s/.exec(l) || /^([\w$.]+)@/.exec(l);
+      out.push((f ? f[1] + ' ' : '') + (p[1].replace(/[^\w.\-]/g, '').slice(0, 30) || 'trang') + ':' + p[2] + ':' + p[3]);
+    }); return out.join(' ← ').slice(0, 400);
+  }
+};/*END LOCLOI*/
+var LOI_SHEET = 'NHẬT KÝ LỖI', LOI_MAX = 500, LOI_HEAD = ['Lần đầu', 'Lần cuối', 'Số lần', 'Ở đâu', 'Bản', 'Loại máy', 'Màn', 'Nội dung lỗi', 'Vị trí trong mã'];
+function loiGio_(ms) { var n = Date.now(); ms = +ms || n; if (ms > n + 3e5 || ms < n - 60 * 864e5) ms = n; return Utilities.formatDate(new Date(ms), 'Asia/Ho_Chi_Minh', 'dd/MM/yyyy HH:mm'); }
+function loiChu_(s, n) { return String(s == null ? '' : s).replace(/[^\wÀ-ỹ .,·:()\/+\-]/g, '').slice(0, n); }
+function loiPut_(L) { // L: [{o: 'App' | 'Máy chủ', g, c: lần đầu / cuối (ms), n, v, m: máy, h: màn, e: nội dung, s: vị trí}] → true khi đã ghi
+  var lock = null, co = false;
+  try {
+    lock = LockService.getDocumentLock ? LockService.getDocumentLock() : null; if (lock) { co = lock.tryLock(5000); if (!co) return false; }
+    var ss = SpreadsheetApp.getActive(), sh = ss.getSheetByName(LOI_SHEET), W = LOI_HEAD.length;
+    if (!sh) { sh = ss.insertSheet(LOI_SHEET); sh.getRange(1, 1, 1, W).setValues([LOI_HEAD]).setFontWeight('bold'); sh.setFrozenRows(1); }
+    var last = Math.max(1, sh.getLastRow()), k = Math.min(60, last - 1), r0 = last - k + 1, cu = k ? sh.getRange(r0, 1, k, W).getValues() : [], them = [], khoa = function (r) { return r.slice(3).join('|'); };
+    L.forEach(function (x) {
+      var r = [loiGio_(x.g), loiGio_(x.c || x.g), Math.max(1, Math.min(9999, Math.floor(+x.n) || 1)), x.o, loiChu_(x.v, 20), loiChu_(x.m, 90), loiChu_(x.h, 40), LOCLOI.chu(x.e, 300), String(x.s || '').replace(/[^\w$.<>:\- ←]/g, '').slice(0, 400)], q = khoa(r);
+      var t = them.filter(function (y) { return khoa(y) === q; })[0]; if (t) { t[1] = r[1]; t[2] += r[2]; return; }
+      for (var i = cu.length - 1; i >= 0; i--) if (khoa(cu[i]) === q) { cu[i][2] = (+cu[i][2] || 1) + r[2]; sh.getRange(r0 + i, 2, 1, 2).setValues([["'" + r[1], cu[i][2]]]); return; }
+      them.push(r);
+    });
+    if (them.length) sh.getRange(last + 1, 1, them.length, W).setValues(them.map(function (r) { return r.map(function (v, i) { return i === 2 ? v : "'" + v; }); }));
+    var du = last + them.length - 1 - LOI_MAX; if (du > 0) sh.deleteRows(2, du);
+    return true;
+  } catch (e) { try { Logger.log('Chưa ghi được nhật ký lỗi'); } catch (e2) {} return false; }
+  finally { try { if (lock && co) lock.releaseLock(); } catch (e3) {} }
+}
+// lỗi máy chủ; b = lệnh đang chạy (chỉ lấy tên lệnh, số bản, loại máy, màn đang mở – không lấy nội dung)
+function loiMay_(e, b) {
+  try {
+    b = b || {}; var m = String((e && e.message) || e); [b.token, b.pass, b.vPass, b.key].forEach(function (x) { if (x && String(x).length > 3) m = m.split(String(x)).join('[bỏ]'); });
+    var t = e && e.name && e.name !== 'Error' && e.name !== 'Exception' ? e.name + ': ' : '';
+    return loiPut_([{ o: 'Máy chủ', v: VER, m: b.may || 'Máy chủ Google', h: b.man || 'Chạy nền', e: '[' + loiChu_(b.action || 'tự chạy', 20) + '] ' + t + LOCLOI.chu(m, 260), s: LOCLOI.cho(e && e.stack) }]);
+  } catch (x) { return false; }
+}
+// app gửi lỗi lên; i = mã từng lỗi, gửi lại vì mất phản hồi thì không đếm hai lần
+function errLog_(b) {
+  var C = cache_(), L = (Array.isArray(b.list) ? b.list : []).slice(0, 30), moi = L.filter(function (x) { try { return x && typeof x === 'object' && !(C && C.get('er_' + loiChu_(x.i, 30))); } catch (e) { return true; } });
+  if (moi.length && !loiPut_(moi.map(function (x) { return { o: 'App', g: x.g, c: x.c, n: x.n, v: x.v, m: x.m, h: x.h, e: x.e, s: x.s }; }))) return { ok: false, error: 'Chưa ghi được' };
+  moi.forEach(function (x) { try { if (C) C.put('er_' + loiChu_(x.i, 30), '1', 21600); } catch (e) {} });
+  return { ok: true, n: moi.length };
+}
+function errList_(me) {
+  if (me !== 'c') return { ok: false, error: 'Chỉ chủ sổ xem được nhật ký lỗi' };
+  var sh = SpreadsheetApp.getActive().getSheetByName(LOI_SHEET), n = sh ? sh.getLastRow() - 1 : 0, k = Math.min(200, n);
+  var R = k > 0 ? sh.getRange(n - k + 2, 1, k, LOI_HEAD.length).getValues() : [], g = function (v) { return v instanceof Date ? loiGio_(v.getTime()) : String(v); };
+  return { ok: true, so: Math.max(0, n), max: LOI_MAX, list: R.reverse().map(function (r) { return { g: g(r[0]), c: g(r[1]), n: +r[2] || 1, o: String(r[3]), v: g(r[4]), m: String(r[5]), h: String(r[6]), e: String(r[7]), s: String(r[8]) }; }) };
+}
+
 // Mã các khoản vừa xoá (600 khoản gần nhất): lần gửi cũ tới muộn không làm khoản đã xoá sống lại
 function tomb_() { var o = {}; String(bigGet_('tomb') || '').split(',').forEach(function (x) { if (x) o[x] = 1; }); return o; }
 function tombAdd_(ids) { var L = String(bigGet_('tomb') || '').split(',').filter(function (x) { return x && ids.indexOf(x) < 0; }).concat(ids); bigSet_('tomb', L.slice(-600).join(',')); }
@@ -1456,7 +1530,11 @@ function billLimit_() {
 }
 
 // đọc cài đặt từ một bản chụp (1 lần gọi Google thay vì hơn 10), như lệnh list
-function bill_(b) { propsChup_(); try { return billDoc_(b); } finally { propsMoi_(); } }
+function bill_(b) {
+  propsChup_(); var r; try { r = billDoc_(b); } finally { propsMoi_(); }
+  if (r && r.loi) { loiMay_(r.loi, b); delete r.loi; } // Gemini hỏng (không tính hết lượt miễn phí)
+  return r;
+}
 function billDoc_(b) {
   var key = props_().getProperty('gemKey');
   if (!key) return { ok: false, needKey: true, error: 'Chưa có khoá Gemini. Cần khoá thì app mới đọc được ảnh bill.' };
@@ -1508,13 +1586,13 @@ function billDoc_(b) {
       continue;
     }
     // khoá sai / hết hạn: Google hay trả mã 400 chứ không phải 401
-    if (code === 401 || code === 403 || code === 400 && /API_KEY_INVALID|API key (not valid|expired)/i.test(txt)) return { ok: false, needKey: true, error: 'Khoá Gemini không còn hiệu lực. Dán khoá mới vào ô trên.' };
+    if (code === 401 || code === 403 || code === 400 && /API_KEY_INVALID|API key (not valid|expired)/i.test(txt)) return { ok: false, needKey: true, error: 'Khoá Gemini không còn hiệu lực. Dán khoá mới vào ô trên.', loi: 'Google không nhận khoá Gemini, mã ' + code };
     if (code === 429) { busy = true; lastErr = 'Hết lượt miễn phí của Gemini, thử lại sau ít phút'; if (C) C.put('q429_' + m, '1', 900); continue; }
     if (code === 503 || code === 500) { busy = true; lastErr = 'Gemini đang quá tải, thử lại sau'; continue; }
     lastErr = 'Gemini báo lỗi ' + code + ' (' + m + ')'; // 404 / 400: thử model khác
   }
   if (empty) { empty.ok = true; empty.ms = Date.now() - t0; return empty; }
-  return { ok: false, busy: busy, error: lastErr || 'Không đọc được bill' };
+  return { ok: false, busy: busy, error: lastErr || 'Không đọc được bill', loi: /^Hết lượt/.test(lastErr) ? '' : lastErr || 'Không đọc được bill' };
 }
 
 function parseGem_(txt, cats, today) {
